@@ -1,4 +1,4 @@
-# service4 - static demo page
+# service4 - page with a button that fetches a message from service2
 #   public:  https://service4.${DOMAIN}
 #   backend: container "service4", port 80 (on the shared Docker network)
 server {

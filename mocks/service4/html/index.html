@@ -1,8 +1,27 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Mock Service 4</title></head>
-<body style="font-family: sans-serif; margin: 3rem;">
+<body style="font-family: sans-serif; margin: 3rem; max-width: 40rem;">
   <h1>Mock Service 4</h1>
-  <p>Static page served by the <code>service4</code> container.</p>
+  <p>
+    The button calls <code>/api/message</code> on this service. service4 forwards the
+    call over the internal Docker network to another service (service2 by default)
+    and shows the reply. The browser never talks to that service directly.
+  </p>
+  <button id="ask">Ask the other service for a message</button>
+  <pre id="out" style="background:#f4f4f4; padding:1rem; min-height:1.5rem;"></pre>
+
+  <script>
+    document.getElementById('ask').addEventListener('click', async () => {
+      const out = document.getElementById('out');
+      out.textContent = 'asking...';
+      try {
+        const res = await fetch('/api/message');
+        out.textContent = `HTTP ${res.status}\n` + await res.text();
+      } catch (err) {
+        out.textContent = 'Request failed: ' + err;
+      }
+    });
+  </script>
 </body>
 </html>
