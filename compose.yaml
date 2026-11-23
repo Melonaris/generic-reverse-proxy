@@ -1,0 +1,37 @@
+# All settings come from .env (copy .env.example to .env first).
+name: reverse-proxy
+
+# Shared settings for the demo backends: same nginx image, internal only.
+x-mock: &mock
+  image: nginx:${NGINX_VERSION:?set NGINX_VERSION in .env}-alpine
+  restart: unless-stopped
+  networks: [proxy]
+  # No "ports:" here: backends are reachable only through the proxy.
+
+services:
+  service1:
+    <<: *mock
+    volumes:
+      - ./mocks/service1/html:/usr/share/nginx/html:ro
+
+  service2:
+    <<: *mock
+    volumes:
+      - ./mocks/service2/html:/usr/share/nginx/html:ro
+
+  service3:
+    <<: *mock
+    volumes:
+      - ./mocks/service3/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+  service4:
+    <<: *mock
+    volumes:
+      - ./mocks/service4/html:/usr/share/nginx/html:ro
+
+networks:
+  proxy:
+    name: ${PROXY_NETWORK:?set PROXY_NETWORK in .env}
+    ipam:
+      config:
+        - subnet: ${PROXY_SUBNET:?set PROXY_SUBNET in .env}
