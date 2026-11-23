@@ -1,0 +1,34 @@
+# --- Secrets: never commit these ---------------------------------------------
+# Local settings and secrets (copy .env.example to .env)
+.env
+.env.*
+!.env.example
+
+# Certificates and private keys (generated locally or by certbot)
+certs/*
+!certs/.gitkeep
+*.pem
+*.key
+*.crt
+*.csr
+*.srl
+*.p12
+*.pfx
+
+# Let's Encrypt data (account keys, issued certs, renewal config)
+letsencrypt/
+certbot/
+
+# Basic-auth password files
+*.htpasswd
+.htpasswd
+
+# --- OS / editor junk ---------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+.vscode/
+*.log
