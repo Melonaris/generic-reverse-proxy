@@ -25,6 +25,8 @@ services:
       - ./proxy/templates:/etc/nginx/templates:ro
       # Local certificates from scripts/gen-local-certs.sh (git-ignored).
       - ./certs:/etc/nginx/certs:ro
+      # Let's Encrypt certificates from the certbot container (git-ignored).
+      - ./letsencrypt:/etc/letsencrypt:ro
     environment:
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
       # Only these variable names are substituted in templates.
@@ -40,6 +42,7 @@ services:
       WORKER_CONNECTIONS: ${WORKER_CONNECTIONS:?}
       REAL_IP_MODE: ${REAL_IP_MODE:?}
       REAL_IP_TEST_TRUSTED: ${REAL_IP_TEST_TRUSTED:?}
+      RELOAD_INTERVAL: ${RELOAD_INTERVAL:?}
       RATE_LIMIT: ${RATE_LIMIT:?}
       RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:?}
       STRICT_RATE_LIMIT: ${STRICT_RATE_LIMIT:?}
@@ -51,6 +54,25 @@ services:
       SEND_TIMEOUT: ${SEND_TIMEOUT:?}
       KEEPALIVE_TIMEOUT: ${KEEPALIVE_TIMEOUT:?}
     networks: [proxy]
+
+  # Production only: Let's Encrypt wildcard certificate via Cloudflare DNS.
+  # Not started locally. First run:  docker compose --profile prod run --rm certbot once
+  certbot:
+    image: certbot/dns-cloudflare:${CERTBOT_VERSION:?}
+    profiles: [prod]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/certbot-entrypoint.sh"]
+    command: ["loop"]
+    volumes:
+      - ./letsencrypt:/etc/letsencrypt
+      - ./scripts/certbot-entrypoint.sh:/certbot-entrypoint.sh:ro
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      LE_EMAIL: ${LE_EMAIL:-}
+      LE_STAGING: ${LE_STAGING:-1}
+      LE_DNS_PROPAGATION_SECONDS: ${LE_DNS_PROPAGATION_SECONDS:-30}
+    # Uses the default network: it only needs outbound internet access.
 
   service1:
     <<: *mock
