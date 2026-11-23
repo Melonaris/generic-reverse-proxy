@@ -1,0 +1,5 @@
+# Include in every service server block that listens on 80 and 443.
+# Plain HTTP requests are redirected to the same URL over HTTPS.
+if ($scheme = http) {
+    return 301 https://$host$request_uri;
+}
