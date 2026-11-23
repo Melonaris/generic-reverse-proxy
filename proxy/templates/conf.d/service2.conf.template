@@ -1,0 +1,18 @@
+# service2 - static demo page
+#   public:  https://service2.${DOMAIN}
+#   backend: container "service2", port 80 (on the shared Docker network)
+server {
+    listen 443 ssl;
+    http2  on;
+    server_name service2.${DOMAIN};
+
+    include /etc/nginx/snippets/ssl.conf;
+    include /etc/nginx/snippets/limits.conf;
+
+    set $backend service2:80;
+
+    location / {
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://$backend;
+    }
+}

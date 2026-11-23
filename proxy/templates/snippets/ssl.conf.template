@@ -1,0 +1,13 @@
+# Shared TLS settings. Include inside every "listen 443 ssl" server block.
+# Certificate paths come from .env (local CA certs or Let's Encrypt).
+ssl_certificate      ${SSL_CERT};
+ssl_certificate_key  ${SSL_KEY};
+ssl_protocols        ${SSL_PROTOCOLS};
+ssl_prefer_server_ciphers off;    # modern clients pick the best cipher themselves
+ssl_session_cache    shared:SSL:10m;
+ssl_session_timeout  1d;
+ssl_session_tickets  off;
+
+# Tell browsers to use HTTPS only. Keep it short while testing, raise in prod.
+add_header Strict-Transport-Security "max-age=${HSTS_MAX_AGE}" always;
+add_header X-Content-Type-Options    "nosniff" always;

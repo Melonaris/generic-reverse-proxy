@@ -23,10 +23,20 @@ services:
     volumes:
       # Templates are rendered into /etc/nginx at start (official image feature).
       - ./proxy/templates:/etc/nginx/templates:ro
+      # Local certificates from scripts/gen-local-certs.sh (git-ignored).
+      - ./certs:/etc/nginx/certs:ro
     environment:
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
       # Only these variable names are substituted in templates.
       NGINX_ENVSUBST_FILTER: "^(DOMAIN|SSL_|HSTS_|RATE_LIMIT|STRICT_RATE_LIMIT|CONN_LIMIT|CLIENT_|SEND_TIMEOUT|KEEPALIVE_TIMEOUT|PROXY_|WORKER_|REAL_IP_)"
+      DOMAIN: ${DOMAIN:?}
+      SSL_CERT: ${SSL_CERT:?}
+      SSL_KEY: ${SSL_KEY:?}
+      SSL_PROTOCOLS: ${SSL_PROTOCOLS:?}
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:?}
+      PROXY_CONNECT_TIMEOUT: ${PROXY_CONNECT_TIMEOUT:?}
+      PROXY_SEND_TIMEOUT: ${PROXY_SEND_TIMEOUT:?}
+      PROXY_READ_TIMEOUT: ${PROXY_READ_TIMEOUT:?}
       WORKER_CONNECTIONS: ${WORKER_CONNECTIONS:?}
       RATE_LIMIT: ${RATE_LIMIT:?}
       RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:?}

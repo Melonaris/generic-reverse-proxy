@@ -1,0 +1,4 @@
+# Default per-IP limits. Include once per server block.
+# nodelay: requests within the burst are served at once, the rest get 429.
+limit_req   zone=general  burst=${RATE_LIMIT_BURST}  nodelay;
+limit_conn  perip  ${CONN_LIMIT_PER_IP};

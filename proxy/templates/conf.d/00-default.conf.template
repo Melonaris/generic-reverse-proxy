@@ -1,0 +1,22 @@
+# Catch-all servers. Loaded first (00-), applies to every service.
+
+# Port 80, known hosts: redirect to HTTPS.
+server {
+    listen 80;
+    server_name ${DOMAIN} *.${DOMAIN};
+    return 301 https://$host$request_uri;
+}
+
+# Port 80, unknown host or bare IP: close the connection without an answer.
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+# Port 443, unknown host (SNI not matching any service) or bare IP:
+# refuse the TLS handshake. No certificate needed for this.
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+}

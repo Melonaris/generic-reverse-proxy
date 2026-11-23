@@ -1,0 +1,18 @@
+# Shared proxy settings. Include inside every "location" that uses proxy_pass.
+proxy_http_version 1.1;
+
+# Tell the backend who the client is and how it connected.
+# X-Forwarded-For is set (not appended) so clients cannot inject fake IPs.
+proxy_set_header Host               $host;
+proxy_set_header X-Real-IP          $remote_addr;
+proxy_set_header X-Forwarded-For    $remote_addr;
+proxy_set_header X-Forwarded-Proto  $scheme;
+proxy_set_header X-Forwarded-Host   $host;
+
+# Websockets (harmless for services that don't use them).
+proxy_set_header Upgrade            $http_upgrade;
+proxy_set_header Connection         $connection_upgrade;
+
+proxy_connect_timeout  ${PROXY_CONNECT_TIMEOUT};
+proxy_send_timeout     ${PROXY_SEND_TIMEOUT};
+proxy_read_timeout     ${PROXY_READ_TIMEOUT};
