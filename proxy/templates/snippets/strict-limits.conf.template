@@ -1,0 +1,5 @@
+# Stricter per-IP limit for sensitive paths (login, auth APIs, uploads).
+# Include inside a "location" block. A location with its own limit_req
+# replaces the server-wide general limit, so only the strict one applies.
+limit_req   zone=strict  burst=${STRICT_RATE_LIMIT_BURST}  nodelay;
+limit_conn  perip  ${CONN_LIMIT_PER_IP};
