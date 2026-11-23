@@ -31,6 +31,11 @@ http {
     keepalive_timeout      ${KEEPALIVE_TIMEOUT};
     reset_timedout_connection on;
 
+    # --- Client IP detection ---------------------------------------------------
+    # off | cloudflare | test (see snippets/realip-*.conf). Decides which address
+    # rate limits and logs use when nginx sits behind another proxy.
+    include /etc/nginx/snippets/realip-${REAL_IP_MODE}.conf;
+
     # --- Service discovery --------------------------------------------------------
     # Docker's internal DNS. Service names are resolved per request, so a stopped
     # service returns 502 instead of preventing nginx from starting.

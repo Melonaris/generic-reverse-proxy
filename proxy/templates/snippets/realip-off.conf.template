@@ -1,0 +1,2 @@
+# REAL_IP_MODE=off: clients connect to nginx directly.
+# The client IP is the TCP peer address; forwarded headers are ignored.
