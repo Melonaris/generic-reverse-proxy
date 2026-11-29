@@ -55,11 +55,21 @@ repeat() { # repeat <n> <url>  ->  "-o /dev/null <url>" n times (one -o per URL)
 
 echo "Testing via TARGET=$TARGET ($ADDR), services: $(echo $SERVICES)"
 
-echo "== 1. HTTP -> HTTPS redirect"
-for s in $SERVICES; do
-  got=$(c -o /dev/null -w '%{http_code} %{redirect_url}' "$(url http "$s.$DOMAIN" /some/path)")
-  check "http://$s.$DOMAIN/some/path" "$got" "^301 https://$s\.$DOMAIN/some/path$"
-done
+# The redirect counts as on when the snippet has an uncommented "return 301".
+if grep -qE '^[[:space:]]*return 301' proxy/templates/snippets/https-redirect.conf.template; then
+  echo "== 1. HTTP -> HTTPS redirect"
+  for s in $SERVICES; do
+    got=$(c -o /dev/null -w '%{http_code} %{redirect_url}' "$(url http "$s.$DOMAIN" /some/path)")
+    check "http://$s.$DOMAIN/some/path" "$got" "^301 https://$s.$DOMAIN/some/path$"
+  done
+else
+  echo "== 1. Host-based routing over plain HTTP (redirect is disabled)"
+  for s in $SERVICES; do
+    body=$(c -w '\n%{http_code}' "$(url http "$s.$DOMAIN" /)")
+    got="$(grep -oE 'Mock Service [0-9]+' <<<"$body" | head -1), $(tail -1 <<<"$body")"
+    check "http://$s.$DOMAIN/" "$got" "^Mock Service ${s//[!0-9]/}, 200$"
+  done
+fi
 
 echo "== 2. Host-based routing over HTTPS"
 for s in $SERVICES; do
@@ -116,6 +126,17 @@ if [ "$mode" = test ]; then
 else
   echo "  SKIP  trusted-proxy check (needs REAL_IP_MODE=test, see header of this script)"
 fi
+
+echo "== 9. A stopped service gives 502; the proxy and other services stay up"
+trap 'docker compose start service1 >/dev/null 2>&1' EXIT   # restart it even if interrupted
+docker compose stop service1 >/dev/null 2>&1
+sleep 12   # nginx caches DNS answers for 10s
+check "stopped service1" "$(c -o /dev/null -w '%{http_code}' "$(url https "service1.$DOMAIN" /)")" "^502$"
+check "service2 still answers" "$(c -o /dev/null -w '%{http_code}' "$(url https "service2.$DOMAIN" /)")" "^200$"
+docker compose start service1 >/dev/null 2>&1
+sleep 12
+check "service1 is back, without restarting the proxy" "$(c -o /dev/null -w '%{http_code}' "$(url https "service1.$DOMAIN" /)")" "^200$"
+trap - EXIT
 
 echo
 echo "Result: $pass passed, $fail failed"

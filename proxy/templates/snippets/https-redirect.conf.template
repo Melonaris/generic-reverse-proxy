@@ -1,5 +1,8 @@
-# Include in every service server block that listens on 80 and 443.
-# Plain HTTP requests are redirected to the same URL over HTTPS.
-if ($scheme = http) {
-    return 301 https://$host$request_uri;
-}
+# Included by every service server block (which listens on 80 and 443).
+# HTTP -> HTTPS redirect, DISABLED for now: services answer on plain HTTP.
+# To enable it, finish the steps in TODO.md, uncomment the three lines below
+# and run scripts/reload.sh. This one change applies to every service.
+#
+# if ($scheme = http) {
+#     return 301 https://$host$request_uri;
+# }
