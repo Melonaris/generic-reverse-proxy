@@ -11,6 +11,9 @@ on one loopback address per site, so `127.0.0.1` stays free for other work:
 | `movies.schwiede.com` | `127.255.255.254` |
 | `daily-digest.schwiede.com` | `127.255.255.253` |
 
+For now `daily-digest` runs directly on Windows and listens on its address
+itself, so its two `ports` lines in `compose.yaml` are commented out.
+
 Features:
 - **Routing:** host-based routing over a shared Docker network.
 - **TLS:** HTTPS with HTTP/2. The HTTP → HTTPS redirect is prepared but switched off for now ([TODO.md](TODO.md)).
@@ -19,7 +22,7 @@ Features:
 - **Basic protection:** unknown hosts are refused, slow clients time out, uploads are size-limited, and the nginx version is hidden.
 - **Configuration:** every address, port and limit is set in one file (`.env`), which Compose and the nginx templates read. The hosts file is the exception.
 - **Local and production:** a trusted local CA for warning-free local HTTPS, and Let's Encrypt wildcard certificates for production.
-- **Apps:** each app has its own folder under `apps/`. `movies` is the pmdb app with its database; `daily-digest` is a placeholder, deactivated until it is migrated ([TODO.md](TODO.md)).
+- **Apps:** each app has its own folder under `apps/`. `movies` is the pmdb app with its database; `daily-digest` is served outside Docker until it is migrated; its placeholder is deactivated ([TODO.md](TODO.md)).
 
 ## Requirements
 

@@ -40,8 +40,11 @@ services:
       # One pair per site address. Nothing is opened on 127.0.0.1 or the network.
       - "${MOVIES_IP:?}:${HTTP_PORT:?}:80"
       - "${MOVIES_IP:?}:${HTTPS_PORT:?}:443"
-      - "${DAILY_DIGEST_IP:?}:${HTTP_PORT:?}:80"
-      - "${DAILY_DIGEST_IP:?}:${HTTPS_PORT:?}:443"
+      # daily-digest runs directly on Windows for now and listens on its address
+      # itself, so the proxy must not claim it. Uncomment both lines when
+      # daily-digest is added to nginx (and stop the Windows server, see TODO.md).
+      # - "${DAILY_DIGEST_IP:?}:${HTTP_PORT:?}:80"
+      # - "${DAILY_DIGEST_IP:?}:${HTTPS_PORT:?}:443"
     volumes:
       # Templates are rendered into /etc/nginx at start (official image feature).
       - ./proxy/templates:/etc/nginx/templates:ro
