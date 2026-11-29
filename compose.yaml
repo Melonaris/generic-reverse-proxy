@@ -6,6 +6,10 @@ x-mock: &mock
   image: nginx:${NGINX_VERSION:?set NGINX_VERSION in .env}-alpine
   restart: unless-stopped
   networks: [proxy]
+  # Start order: the proxy must be healthy before a routed service starts.
+  depends_on:
+    proxy:
+      condition: service_healthy
   # No "ports:" here: backends are reachable only through the proxy.
 
 services:
@@ -17,6 +21,14 @@ services:
         NGINX_VERSION: ${NGINX_VERSION}
     image: reverse-proxy-nginx:${NGINX_VERSION}
     restart: unless-stopped
+    # "healthy" = nginx answers. Routed services wait for this before starting.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+      start_interval: 1s
     ports:
       - "${PUBLISH_IP:?}:${HTTP_PORT:?}:80"
       - "${PUBLISH_IP:?}:${HTTPS_PORT:?}:443"

@@ -13,3 +13,12 @@ server {
     listen 443 ssl default_server;
     ssl_reject_handshake on;
 }
+
+# Health check, reachable only from inside the proxy container (see compose.yaml).
+server {
+    listen 127.0.0.1:8081;
+    access_log off;
+    location = /healthz {
+        return 200;
+    }
+}
