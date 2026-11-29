@@ -1,19 +1,19 @@
 # generic-reverse-proxy
 
 One nginx entry point on ports 80/443 that routes requests to Docker services by
-hostname (`video.example.com` → `video` container, `images.example.com` →
-`images` container). Only nginx publishes ports. Adding a service means copying
-one small config file.
+hostname (`movies.schwiede.com` → `movies` container, `daily-digest.schwiede.com`
+→ `daily-digest` container). Only nginx publishes ports: the sites are reached
+over the Docker network and open nothing on your machine.
 
 Features:
 - **Routing:** host-based routing over a shared Docker network.
 - **TLS:** HTTPS with HTTP/2. The HTTP → HTTPS redirect is prepared but switched off for now ([TODO.md](TODO.md)).
-- **Start order:** routed services start only after the proxy is healthy.
+- **Start order:** sites start only after the proxy is healthy.
 - **Rate limits:** per-IP requests/second, burst and concurrent connections, with a stricter limit on `/login`. Over the limit you get HTTP 429.
 - **Basic protection:** unknown hosts are refused, slow clients time out, uploads are size-limited, and the nginx version is hidden.
-- **Configuration:** everything is set in one file (`.env`), and the nginx configs are templates filled in from it.
+- **Configuration:** every address, port and limit is set in one file (`.env`), which Compose and the nginx templates read. The hosts file is the exception.
 - **Local and production:** a trusted local CA for warning-free local HTTPS, and Let's Encrypt wildcard certificates for production.
-- **Demo:** four mock services, including one that calls another over the internal network, plus a test script.
+- **Sites:** `movies` and `daily-digest`, currently placeholders that show which service answered, plus a test script.
 
 ## Requirements
 
@@ -29,8 +29,8 @@ Features:
 
 ```bash
 cp .env.example .env                 # all settings live here
-scripts/gen-local-certs.sh           # local CA + *.mydomain.test certificate
-docker compose up -d --build         # proxy + 4 mock services
+scripts/gen-local-certs.sh           # local CA + *.schwiede.com certificate
+docker compose up -d --build         # proxy + movies + daily-digest
 scripts/test.sh                      # end-to-end checks (takes a few minutes)
 ```
 
@@ -40,21 +40,24 @@ at start.
 Then, to use it in a browser:
 1. **Add hosts entries**: `scripts/hosts-entries.sh` prints the lines; paste them
    into `C:\Windows\System32\drivers\etc\hosts` (as admin) or `/etc/hosts`.
-2. Open <http://service1.mydomain.test>, …, <http://service4.mydomain.test>.
+2. Open <http://movies.schwiede.com> and <http://daily-digest.schwiede.com>.
+
+While those hosts entries exist, this computer reaches your local setup instead
+of any real site with these names.
 
 HTTPS comes next: the steps are in [TODO.md](TODO.md).
 
 Stop with `docker compose down`.
 
-**Start order:** every routed service has `depends_on: proxy` with
+**Start order:** every site has `depends_on: proxy` with
 `condition: service_healthy`, so nginx answers before any of them starts. The
-proxy itself depends on nothing and keeps running when a service is down.
+proxy itself depends on nothing and keeps running when a site is down.
 
 ### Trust the local CA
 
 `scripts/gen-local-certs.sh` creates `certs/local-ca.crt` once and reuses it, so you
-import it only once. It is **name-constrained** to your `DOMAIN` (e.g. `mydomain.test`):
-even if its key leaked, it could not issue certificates for other websites.
+import it only once. It is **name-constrained** to your `DOMAIN` (e.g. `schwiede.com`):
+even if its key leaked, it could not issue certificates for other domains.
 
 - **Windows (Chrome, Edge):** double-click `certs\local-ca.crt` → *Install Certificate* →
   *Current User* → *Place all certificates in the following store* → *Trusted Root
@@ -66,14 +69,14 @@ even if its key leaked, it could not issue certificates for other websites.
 - **macOS:** `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain certs/local-ca.crt`
 - **Linux (Debian/Ubuntu):** copy to `/usr/local/share/ca-certificates/local-ca.crt`, run `sudo update-ca-certificates`.
 
-To remove it later, delete "Local Dev CA (mydomain.test)" from the same store.
+To remove it later, delete "Local Dev CA (schwiede.com)" from the same store.
 After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import again.
 
 ## Folder layout
 
 ```
 .
-├── compose.yaml                  proxy, mock services, certbot (prod profile), network
+├── compose.yaml                  proxy, sites, certbot (prod profile), network
 ├── TODO.md                       open tasks (local HTTPS)
 ├── .env.example                  every setting, documented; copy to .env (git-ignored)
 ├── proxy/
@@ -84,25 +87,22 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 │   └── templates/                rendered into /etc/nginx at start (${VARS} from .env)
 │       ├── nginx.conf.template   main config: timeouts, rate limit zones, resolver
 │       ├── conf.d/
-│       │   ├── 00-default.conf.template  catch-all: refuses unknown hosts
-│       │   └── serviceN.conf.template    one file per service
+│       │   ├── 00-default.conf.template    catch-all (refuses unknown hosts), health check
+│       │   ├── movies.conf.template        one file per site
+│       │   └── daily-digest.conf.template
 │       └── snippets/
-│           ├── ssl.conf.template          certificate, protocols, HSTS
+│           ├── ssl.conf.template             certificate, protocols, HSTS
 │           ├── https-redirect.conf.template  HTTP → HTTPS (commented out)
-│           ├── limits.conf.template       default per-IP limits
-│           ├── strict-limits.conf.template  stricter limit (login, auth)
-│           ├── proxy.conf.template        proxy headers, websockets, timeouts
+│           ├── limits.conf.template          default per-IP limits
+│           ├── strict-limits.conf.template   stricter limit (login, auth)
+│           ├── proxy.conf.template           proxy headers, websockets, timeouts
 │           └── realip-{off,cloudflare,test}.conf.template  client IP detection
-├── mocks/                        demo backends (plain nginx:alpine)
-│   ├── service1/html/            static page
-│   ├── service2/                 static page + internal /message endpoint
-│   ├── service3/default.conf     echoes request headers, has /login
-│   └── service4/                 page with a button that calls service2 internally
+├── placeholder/                  stand-in page for sites without a real app yet
 ├── scripts/
 │   ├── gen-local-certs.sh        local CA + wildcard cert
 │   ├── test.sh                   end-to-end test
 │   ├── reload.sh                 re-render templates, nginx -t, reload
-│   ├── hosts-entries.sh          hosts-file lines for all services
+│   ├── hosts-entries.sh          hosts-file lines for all sites
 │   ├── update-cloudflare-ips.sh  refresh Cloudflare IP ranges
 │   └── certbot-entrypoint.sh     Let's Encrypt issue + renew loop (prod)
 ├── certs/                        local certs (only .gitkeep is tracked)
@@ -115,8 +115,9 @@ All settings are in `.env` (copied from `.env.example`, where each one is explai
 
 | Group | Settings |
 |---|---|
-| Domain | `DOMAIN` — every service is `<name>.${DOMAIN}` |
-| Ports | `PUBLISH_IP`, `HTTP_PORT`, `HTTPS_PORT` |
+| Sites | `<NAME>_HOST`, `<NAME>_PORT`: address and Docker-internal port of each site |
+| Domain | `DOMAIN`: parent domain of all hosts, used for certificates |
+| Ports on your machine | `PUBLISH_IP`, `HTTP_PORT`, `HTTPS_PORT` (proxy only) |
 | Network | `PROXY_NETWORK`, `PROXY_SUBNET` |
 | TLS | `SSL_CERT`, `SSL_KEY`, `SSL_PROTOCOLS`, `HSTS_MAX_AGE` |
 | Rate limits | `RATE_LIMIT`, `RATE_LIMIT_BURST`, `STRICT_RATE_LIMIT`, `STRICT_RATE_LIMIT_BURST`, `CONN_LIMIT_PER_IP` |
@@ -125,10 +126,11 @@ All settings are in `.env` (copied from `.env.example`, where each one is explai
 | Client IP | `REAL_IP_MODE` (`off`/`cloudflare`/`test`), `REAL_IP_TEST_TRUSTED` |
 | Certificates | `RELOAD_INTERVAL`, `CERTBOT_VERSION`, `LE_EMAIL`, `LE_STAGING`, `CF_API_TOKEN` |
 
-How it works: the official nginx image renders every `*.template` in
-`proxy/templates/` with `envsubst` at start. `${UPPER_CASE}` names are replaced
-(only the ones allowed by `NGINX_ENVSUBST_FILTER` in `compose.yaml`); nginx's own
-lowercase `$variables` stay untouched.
+How it works: Compose reads `.env` and passes the values to the containers. The
+official nginx image then renders every `*.template` in `proxy/templates/` with
+`envsubst` at start. `${UPPER_CASE}` names are replaced (only the ones allowed by
+`NGINX_ENVSUBST_FILTER` in `compose.yaml`); nginx's own lowercase `$variables`
+stay untouched.
 
 Apply changes:
 - edited a template → `scripts/reload.sh` (tests the config first, no downtime)
@@ -136,59 +138,83 @@ Apply changes:
 
 ## Add a service
 
-Example: a `video` service at `https://video.${DOMAIN}`, listening on port 8080.
+Example: a `photos` site on port 8743.
 
-1. **Copy a config file**
-   `cp proxy/templates/conf.d/service1.conf.template proxy/templates/conf.d/video.conf.template`
-   and change three things: the comment, `server_name video.${DOMAIN};` and
-   `set $backend video:8080;` (container name and its internal port).
-2. **Add the container** to `compose.yaml`, on the `proxy` network, **without** `ports:`:
-   ```yaml
-     video:
-       image: your/video-image:1.2.3
-       restart: unless-stopped
-       networks: [proxy]
-       depends_on:              # start only after the proxy is healthy
-         proxy:
-           condition: service_healthy
-   ```
-   (A service from another compose project can join instead: declare
-   `networks: { proxy: { external: true, name: proxy-net } }` there. `depends_on`
-   can't point to another project, so start this proxy first.)
-3. **Start and reload:** `docker compose up -d video && scripts/reload.sh`
-4. **Local only:** add `127.0.0.1 video.mydomain.test` to your hosts file
-   (the wildcard certificate already covers it). `scripts/test.sh` finds new
-   services automatically; its routing check expects a "Mock Service N" page, so
-   adjust that check for real services.
-5. **Commit:** `git add -A && git commit -m "feat: add video service"`
+| File | What to add |
+|---|---|
+| `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com` and `PHOTOS_PORT=8743` |
+| `compose.yaml`, `proxy` → `environment` | `PHOTOS_HOST: ${PHOTOS_HOST:?}` and `PHOTOS_PORT: ${PHOTOS_PORT:?}` |
+| `compose.yaml`, `services` | the block below, **without** `ports:` |
+| `proxy/templates/conf.d/photos.conf.template` | a copy of `movies.conf.template`; replace `movies` with `photos` and `MOVIES_` with `PHOTOS_` |
+| hosts file | `127.0.0.1 photos.schwiede.com` |
 
-Unknown or removed hosts are refused automatically, there's no list to maintain.
-Because services are resolved per request, a stopped service returns 502 and
-does not stop nginx from starting.
+```yaml
+  photos:                        # placeholder; see below for a real app
+    <<: *placeholder
+    environment:
+      NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
+      SERVICE_NAME: photos
+      PORT: ${PHOTOS_PORT:?}
+```
+
+Then run `docker compose up -d` and commit:
+`git add -A && git commit -m "feat: add photos service"`
+
+The variable prefix must match the service name (`daily-digest` →
+`DAILY_DIGEST_`), because the scripts find sites that way.
+
+## Replace a placeholder with your app
+
+Only `compose.yaml` changes. Replace the site's whole block:
+
+```yaml
+  movies:
+    image: your/movies-image:1.0   # or "build: ../movies"
+    restart: unless-stopped
+    networks: [proxy]
+    depends_on:                    # start only after the proxy is healthy
+      proxy:
+        condition: service_healthy
+    environment:
+      PORT: ${MOVIES_PORT:?}       # use the setting your app reads its port from
+```
+
+- The app must listen on `MOVIES_PORT` **on `0.0.0.0`** inside the container. An
+  app bound to `127.0.0.1` can't be reached by the proxy (502).
+- If the app's port can't be changed, set `MOVIES_PORT` to the port it uses.
+- No `ports:` entry is needed.
+- A service from another compose project can join with
+  `networks: { proxy: { external: true, name: proxy-net } }`. `depends_on` can't
+  point to another project, so start this proxy first.
+
+Services reach each other directly by name, for example
+`http://daily-digest:8742`, without the proxy, TLS or rate limits.
+
+Unknown or removed hosts are refused automatically. A stopped site returns 502
+and does not stop nginx.
 
 ## Change an address
 
 | What changes | Edit | Then |
 |---|---|---|
-| The domain for all services | `DOMAIN` in `.env` | `scripts/gen-local-certs.sh --new-ca`, import the new CA, `docker compose up -d`, update the hosts file |
-| One hostname (`video` → `movies`) | `server_name` (and the comment) in that service's `conf.d` file | `scripts/reload.sh`, update the hosts file |
-| A service's internal port | `set $backend name:PORT;` in its `conf.d` file; the container must listen on that port | `scripts/reload.sh` |
-| A container's name | the service key in `compose.yaml` and `set $backend` in its `conf.d` file | `docker compose up -d --remove-orphans`, `scripts/reload.sh` |
+| A site's host name | `<NAME>_HOST` in `.env` | `docker compose up -d`, update the hosts file |
+| A site's port | `<NAME>_PORT` in `.env` | `docker compose up -d` |
+| The domain | `DOMAIN` and every `<NAME>_HOST` in `.env` | `scripts/gen-local-certs.sh --new-ca`, import the new CA, `docker compose up -d`, update the hosts file |
+| A service's name | its block in `compose.yaml`, the variable prefix (`.env`, `compose.yaml`) and its `conf.d` file | `docker compose up -d --remove-orphans`, update the hosts file if the host changed |
 
+- Keep `.env.example` in step with `.env` (without secrets), so the change is
+  versioned.
 - **Hosts file:** it is never updated automatically. `scripts/hosts-entries.sh`
   prints the current lines; replace the old ones in
   `C:\Windows\System32\drivers\etc\hosts` (as admin).
-- **service2** is also named in `SERVICE4_MESSAGE_PEER` in `.env`.
-- **Demo checks:** `scripts/test.sh` expects the names `service1`–`service4` and
-  their "Mock Service N" pages. Adjust it when you replace the mocks.
 - In production, `SSL_CERT` and `SSL_KEY` contain the domain too.
 
 ### Per-service options
 
-Add these inside the service's `server` or `location` block:
+Add these inside the site's `server` or `location` block:
 
 ```nginx
-# Large uploads (e.g. 2 GB) for this service only
+# Large uploads (e.g. 2 GB) for this site only
 client_max_body_size 2g;
 
 # Video / streaming / long-running requests
@@ -210,38 +236,19 @@ location ~ ^/(login|api/auth|upload) {
 
 Websockets work out of the box (`Upgrade`/`Connection` headers are in `snippets/proxy.conf`).
 
-### Basic auth for a service without its own login
+### Basic auth for a site without its own login
 
 ```bash
 mkdir -p proxy/auth
-docker run --rm httpd:2.4-alpine htpasswd -nbB admin 'choose-a-password' > proxy/auth/video.htpasswd
+docker run --rm httpd:2.4-alpine htpasswd -nbB admin 'choose-a-password' > proxy/auth/movies.htpasswd
 ```
 Mount `./proxy/auth:/etc/nginx/auth:ro` in the proxy service and add to the
 server block:
 ```nginx
 auth_basic           "Restricted";
-auth_basic_user_file /etc/nginx/auth/video.htpasswd;
+auth_basic_user_file /etc/nginx/auth/movies.htpasswd;
 ```
 `*.htpasswd` files are git-ignored.
-
-## Service-to-service communication (service4 → service2)
-
-Services on the same Docker network reach each other by **service name** —
-`http://service2:80` — directly, without the proxy, TLS or rate limits.
-
-The demo: service4's page has a button that calls `/api/message` on service4
-itself. service4's nginx (`mocks/service4/default.conf.template`) forwards that to
-`http://${MESSAGE_PEER}/message` (`SERVICE4_MESSAGE_PEER=service2:80` in `.env`)
-and sets `X-Requested-By: service 4`. service2 answers
-`Message from service 2 to service 4`.
-
-- The browser only ever talks to service4. service2's `/message` is **blocked
-  from outside** in `service2.conf.template` (`return 404`) and stays internal.
-- The alternative — the browser calling `https://service2.${DOMAIN}` directly —
-  goes through the proxy and needs CORS headers on service2. Use it for public
-  APIs; use internal calls for anything that should not be public.
-- In real apps, put the peer address in an environment variable (like
-  `MESSAGE_PEER`) instead of hard-coding it.
 
 ## Rate limiting
 
@@ -251,7 +258,7 @@ Each client IP gets a "bucket" (nginx `limit_req`, leaky bucket):
 |---|---|---|
 | `RATE_LIMIT` | `10r/s` | sustained rate per IP |
 | `RATE_LIMIT_BURST` | `20` | extra requests allowed at once; served without delay (`nodelay`) |
-| `STRICT_RATE_LIMIT` | `1r/s` | for `/login`, `/api/auth` (in `service3`) |
+| `STRICT_RATE_LIMIT` | `1r/s` | for `/login` and `/api/auth` on every site |
 | `STRICT_RATE_LIMIT_BURST` | `3` | so 4 quick login attempts pass, then 429 |
 | `CONN_LIMIT_PER_IP` | `10` | open connections (HTTP/1.1) or in-flight requests (HTTP/2) per IP |
 
@@ -269,12 +276,12 @@ the general limit for that path; it does not add to it.
 ## Protection
 
 - **Unknown hosts:** `00-default.conf` closes HTTP connections without an answer
-  (444) and refuses the TLS handshake on HTTPS — also for plain IP access, which
+  (444) and refuses the TLS handshake on HTTPS, also for plain IP access, which
   is where most scanners start.
 - **Slow clients:** header/body/send timeouts of 10 s, keepalive 15 s, timed-out
   connections are reset.
-- **Upload size:** `CLIENT_MAX_BODY_SIZE` (10 MB), raise per service where needed.
-- **Version hidden:** `server_tokens off` — headers and error pages say just `nginx`.
+- **Upload size:** `CLIENT_MAX_BODY_SIZE` (10 MB), raise per site where needed.
+- **Version hidden:** `server_tokens off`, so headers and error pages say just `nginx`.
 - **Headers:** HSTS (`HSTS_MAX_AGE`) and `X-Content-Type-Options: nosniff`.
 - **Client IP spoofing:** `X-Forwarded-For` is set to the real peer, never appended
   from client input; `CF-Connecting-IP` is only trusted from configured proxies.
@@ -294,7 +301,7 @@ from that address with a fake visitor IP:
 
 ```bash
 REAL_IP_MODE=test docker compose up -d proxy
-scripts/test.sh        # check 8 now includes the trusted-proxy test
+scripts/test.sh        # check 7 now includes the trusted-proxy test
 docker compose up -d proxy   # back to the .env value
 ```
 
@@ -302,26 +309,26 @@ docker compose up -d proxy   # back to the .env value
 
 Production uses one **wildcard certificate** (`example.com` + `*.example.com`) from
 Let's Encrypt via the **DNS-01 challenge** at Cloudflare (`certbot/dns-cloudflare`).
-It needs no open port for validation, covers every future service, and works with
+It needs no open port for validation, covers every future site, and works with
 or without Cloudflare's proxy. The `certbot` container runs only with the compose
 profile `prod`.
 
-1. Domain on Cloudflare DNS. Create an API token: *My Profile → API Tokens →
-   Create Token → "Edit zone DNS"*, limited to your zone.
-2. In `.env`: `DOMAIN=example.com`, `CF_API_TOKEN=…`, optionally `LE_EMAIL`,
-   keep `LE_STAGING=1` for the first try.
+1. You must own the domain. With its DNS at Cloudflare, create an API token:
+   *My Profile → API Tokens → Create Token → "Edit zone DNS"*, limited to your zone.
+2. In `.env`: `DOMAIN` and the `*_HOST` values, `CF_API_TOKEN=…`, optionally
+   `LE_EMAIL`, keep `LE_STAGING=1` for the first try.
 3. Get the certificate (first time; this accepts the Let's Encrypt terms of service):
    `docker compose --profile prod run --rm certbot once`
 4. Point nginx at it in `.env`:
    `SSL_CERT=/etc/letsencrypt/live/example.com/fullchain.pem`,
    `SSL_KEY=/etc/letsencrypt/live/example.com/privkey.pem`
-5. Start: `docker compose --profile prod up -d` — certbot then checks for renewal
-   every 12 h, nginx reloads every `RELOAD_INTERVAL` to pick up new certificates.
+5. Start: `docker compose --profile prod up -d`. certbot then checks for renewal
+   every 12 h, and nginx reloads every `RELOAD_INTERVAL` to pick up new certificates.
 6. Staging works → set `LE_STAGING=0`, delete `letsencrypt/`, repeat step 3, restart.
 
 Alternative when every host is proxied by Cloudflare (orange cloud): a free
 **Cloudflare Origin Certificate** (valid 15 years, trusted only by Cloudflare) put
-into `certs/` — no renewal at all, but it doesn't work for direct (grey cloud) access.
+into `certs/`. No renewal at all, but it doesn't work for direct (grey cloud) access.
 
 > Not verified here: the production path needs a real domain and token, so it
 > was only checked for syntax (`docker compose --profile prod config`, `sh -n`).
@@ -334,35 +341,35 @@ TARGET=direct scripts/test.sh   # straight to the proxy container on the Docker 
 LOAD_REQUESTS=100 scripts/test.sh
 ```
 
-Checks: HTTP routing per service (or the HTTPS redirect once it is enabled), HTTPS
-routing + HTTP/2 per service, a stopped service (502), refused
-unknown hosts (HTTP and HTTPS) and bare IPs, hidden version and HSTS, the
-service4→service2 call and the blocked internal path, the 200/429 split under
-load, the strict `/login` limit, and client-IP spoofing protection. TLS is
-verified against `certs/local-ca.crt` (no `-k`).
+Checks: HTTP routing per site (or the HTTPS redirect once it is enabled), HTTPS
+routing + HTTP/2 per site, refused unknown hosts (HTTP and HTTPS) and bare IPs,
+hidden version and HSTS, the 200/429 split under load, the strict `/login` limit,
+client-IP spoofing protection, and a stopped site (502). TLS is verified against
+`certs/local-ca.crt` (no `-k`). The content checks expect the placeholder pages,
+so adjust them once real apps are in place.
 
 ### Test by hand with curl
 
-nginx picks the service by the `Host` header, which a browser takes from the URL.
+nginx picks the site by the `Host` header, which a browser takes from the URL.
 curl can send that header itself, so you can test without touching the hosts file:
 connect to `127.0.0.1` and say which site you want (PowerShell: `curl.exe`).
 
 ```bash
-curl -i -H "Host: service1.mydomain.test" http://127.0.0.1/   # 200, "Mock Service 1"
-curl -i -H "Host: unknown.mydomain.test"  http://127.0.0.1/   # "Empty reply": refused
-docker compose stop service2
-sleep 12                                                       # nginx caches DNS for 10s
-curl -i -H "Host: service2.mydomain.test" http://127.0.0.1/   # 502, proxy still up
-curl -i -H "Host: service1.mydomain.test" http://127.0.0.1/   # 200, others unaffected
-docker compose start service2
+curl -i -H "Host: movies.schwiede.com"  http://127.0.0.1/         # 200, "Service: movies"
+curl -i -H "Host: unknown.schwiede.com" http://127.0.0.1/         # "Empty reply": refused
+docker compose stop movies
+sleep 12                                                          # nginx caches DNS for 10s
+curl -i -H "Host: movies.schwiede.com" http://127.0.0.1/          # 502, proxy still up
+curl -i -H "Host: daily-digest.schwiede.com" http://127.0.0.1/    # 200, others unaffected
+docker compose start movies
 ```
 
 Validate the config alone: `docker compose run --rm --no-deps proxy nginx -t`
 
 ## Troubleshooting
 
-- **Port 80/443 already in use** (another web server, IIS, a dev tool): change
-  `HTTP_PORT` in `.env`, stop the other program, or use `TARGET=direct` for tests.
+- **Port 80/443 already in use** (another web server, IIS, a dev tool): stop the
+  other program, change `HTTP_PORT` in `.env`, or use `TARGET=direct` for tests.
   Note: a program bound to `127.0.0.1:80` wins over Docker for requests to
   `127.0.0.1`. Use `127.0.0.2` in the hosts file then (Windows routes all of
   `127.0.0.0/8` to loopback).
@@ -376,23 +383,23 @@ Validate the config alone: `docker compose run --rm --no-deps proxy nginx -t`
 
 This folder is a git repository with Conventional Commits.
 
-**Tracked**: everything needed to rebuild the setup — `compose.yaml`, proxy
-templates and scripts, mock services, `.env.example` (placeholders only),
+**Tracked**: everything needed to rebuild the setup: `compose.yaml`, proxy
+templates and scripts, the placeholder, `.env.example` (no secrets),
 `certs/.gitkeep` (keeps the folder), this README.
 
 **Ignored** (see `.gitignore`), because they are secret or machine-specific:
 
 | Ignored | Why |
 |---|---|
-| `.env`, `.env.*` | your real settings and the Cloudflare API token |
+| `.env`, `.env.*` (not `.env.example`) | your local settings and the Cloudflare API token |
 | `certs/*`, `*.pem`, `*.key`, `*.crt` | private keys; a leaked CA key lets anyone fake your local sites |
 | `letsencrypt/`, `certbot/` | Let's Encrypt account key and issued certificates |
 | `*.htpasswd` | password hashes |
 | OS/editor files | noise |
 
 Rules:
-- **One commit per change**, e.g. `feat: add video service`,
-  `fix: raise upload limit for images`, `docs: …`, `chore: …`.
+- **One commit per change**, e.g. `feat: add photos service`,
+  `fix: raise upload limit for movies`, `docs: …`, `chore: …`.
 - Before committing, check no secrets are staged:
   `git ls-files | grep -E '\.(pem|key|crt)$|\.env$|htpasswd'` must print nothing.
 - Tag working states: `git tag v0.1.0`.
@@ -401,20 +408,20 @@ Rules:
 ## Going public later — checklist
 
 - [ ] **Hosting decision** (home connection / VPS / VPN only): _to decide_
-  - home: check for CGNAT (router WAN IP ≠ public IP) — then port forwarding won't
-    work; dynamic IP needs dynamic DNS; forward only 80/443 to this machine
+  - home: check for CGNAT (router WAN IP ≠ public IP), because port forwarding then
+    won't work; a dynamic IP needs dynamic DNS; forward only 80/443 to this machine
   - VPS: firewall allows only 22 (SSH, key-only), 80, 443
   - VPN only (e.g. Tailscale): no public ports, skip most of this list
-- [ ] Domain registered, DNS at Cloudflare, `A`/`AAAA` records for `example.com` and `*.example.com`
-- [ ] `DOMAIN` set to the real domain; Let's Encrypt staging works, then `LE_STAGING=0`
+- [ ] Domain registered by you, DNS at Cloudflare, `A`/`AAAA` records for it and its subdomains
+- [ ] `DOMAIN` and `*_HOST` set to the real names; Let's Encrypt staging works, then `LE_STAGING=0`
 - [ ] `SSL_CERT`/`SSL_KEY` point to `/etc/letsencrypt/live/…`
 - [ ] Behind Cloudflare proxy: `REAL_IP_MODE=cloudflare`, SSL mode **Full (strict)**,
       and the firewall only lets Cloudflare's IPs reach 80/443 (otherwise
       attackers bypass Cloudflare and its protection)
 - [ ] `HSTS_MAX_AGE=31536000` once HTTPS works reliably
 - [ ] Review rate limits for real traffic; add strict limits for every login/upload path
-- [ ] Remove or replace the mock services
-- [ ] Every service without its own login has basic auth (or stays internal)
+- [ ] Replace the placeholders with the real apps
+- [ ] Every site without its own login has basic auth (or stays internal)
 - [ ] Optional hardening when needed: IP allow/deny lists, geo-blocking,
       user-agent blocking, fail2ban reading the proxy's 429/444 log lines
 - [ ] Backups of `.env` and `letsencrypt/` stored safely (not in git)
