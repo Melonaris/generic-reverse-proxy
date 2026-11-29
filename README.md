@@ -7,7 +7,8 @@ one small config file.
 
 Features:
 - **Routing:** host-based routing over a shared Docker network.
-- **TLS:** HTTP → HTTPS redirect for every host, then HTTPS with HTTP/2.
+- **TLS:** HTTPS with HTTP/2. The HTTP → HTTPS redirect is prepared but switched off for now ([TODO.md](TODO.md)).
+- **Start order:** routed services start only after the proxy is healthy.
 - **Rate limits:** per-IP requests/second, burst and concurrent connections, with a stricter limit on `/login`. Over the limit you get HTTP 429.
 - **Basic protection:** unknown hosts are refused, slow clients time out, uploads are size-limited, and the nginx version is hidden.
 - **Configuration:** everything is set in one file (`.env`), and the nginx configs are templates filled in from it.
@@ -30,16 +31,24 @@ Features:
 cp .env.example .env                 # all settings live here
 scripts/gen-local-certs.sh           # local CA + *.mydomain.test certificate
 docker compose up -d --build         # proxy + 4 mock services
-scripts/test.sh                      # end-to-end checks
+scripts/test.sh                      # end-to-end checks (takes a few minutes)
 ```
 
-Then, once each:
-1. **Trust the local CA** (see below), so browsers accept the certificate.
-2. **Add hosts entries**: `scripts/hosts-entries.sh` prints the lines; paste them
+The certificate step is needed even for HTTP, because nginx loads the certificate
+at start.
+
+Then, to use it in a browser:
+1. **Add hosts entries**: `scripts/hosts-entries.sh` prints the lines; paste them
    into `C:\Windows\System32\drivers\etc\hosts` (as admin) or `/etc/hosts`.
-3. Open <https://service1.mydomain.test>, …, <https://service4.mydomain.test>.
+2. Open <http://service1.mydomain.test>, …, <http://service4.mydomain.test>.
+
+HTTPS comes next: the steps are in [TODO.md](TODO.md).
 
 Stop with `docker compose down`.
+
+**Start order:** every routed service has `depends_on: proxy` with
+`condition: service_healthy`, so nginx answers before any of them starts. The
+proxy itself depends on nothing and keeps running when a service is down.
 
 ### Trust the local CA
 
@@ -65,6 +74,7 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 ```
 .
 ├── compose.yaml                  proxy, mock services, certbot (prod profile), network
+├── TODO.md                       open tasks (local HTTPS)
 ├── .env.example                  every setting, documented; copy to .env (git-ignored)
 ├── proxy/
 │   ├── Dockerfile                official nginx image + 2 small startup scripts
@@ -78,7 +88,7 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 │       │   └── serviceN.conf.template    one file per service
 │       └── snippets/
 │           ├── ssl.conf.template          certificate, protocols, HSTS
-│           ├── https-redirect.conf.template  HTTP → HTTPS
+│           ├── https-redirect.conf.template  HTTP → HTTPS (commented out)
 │           ├── limits.conf.template       default per-IP limits
 │           ├── strict-limits.conf.template  stricter limit (login, auth)
 │           ├── proxy.conf.template        proxy headers, websockets, timeouts
@@ -138,9 +148,13 @@ Example: a `video` service at `https://video.${DOMAIN}`, listening on port 8080.
        image: your/video-image:1.2.3
        restart: unless-stopped
        networks: [proxy]
+       depends_on:              # start only after the proxy is healthy
+         proxy:
+           condition: service_healthy
    ```
    (A service from another compose project can join instead: declare
-   `networks: { proxy: { external: true, name: proxy-net } }` there.)
+   `networks: { proxy: { external: true, name: proxy-net } }` there. `depends_on`
+   can't point to another project, so start this proxy first.)
 3. **Start and reload:** `docker compose up -d video && scripts/reload.sh`
 4. **Local only:** add `127.0.0.1 video.mydomain.test` to your hosts file
    (the wildcard certificate already covers it). `scripts/test.sh` finds new
@@ -151,6 +165,23 @@ Example: a `video` service at `https://video.${DOMAIN}`, listening on port 8080.
 Unknown or removed hosts are refused automatically, there's no list to maintain.
 Because services are resolved per request, a stopped service returns 502 and
 does not stop nginx from starting.
+
+## Change an address
+
+| What changes | Edit | Then |
+|---|---|---|
+| The domain for all services | `DOMAIN` in `.env` | `scripts/gen-local-certs.sh --new-ca`, import the new CA, `docker compose up -d`, update the hosts file |
+| One hostname (`video` → `movies`) | `server_name` (and the comment) in that service's `conf.d` file | `scripts/reload.sh`, update the hosts file |
+| A service's internal port | `set $backend name:PORT;` in its `conf.d` file; the container must listen on that port | `scripts/reload.sh` |
+| A container's name | the service key in `compose.yaml` and `set $backend` in its `conf.d` file | `docker compose up -d --remove-orphans`, `scripts/reload.sh` |
+
+- **Hosts file:** it is never updated automatically. `scripts/hosts-entries.sh`
+  prints the current lines; replace the old ones in
+  `C:\Windows\System32\drivers\etc\hosts` (as admin).
+- **service2** is also named in `SERVICE4_MESSAGE_PEER` in `.env`.
+- **Demo checks:** `scripts/test.sh` expects the names `service1`–`service4` and
+  their "Mock Service N" pages. Adjust it when you replace the mocks.
+- In production, `SSL_CERT` and `SSL_KEY` contain the domain too.
 
 ### Per-service options
 
@@ -303,11 +334,28 @@ TARGET=direct scripts/test.sh   # straight to the proxy container on the Docker 
 LOAD_REQUESTS=100 scripts/test.sh
 ```
 
-Checks: HTTP→HTTPS redirect per service, routing + HTTP/2 per service, refused
+Checks: HTTP routing per service (or the HTTPS redirect once it is enabled), HTTPS
+routing + HTTP/2 per service, a stopped service (502), refused
 unknown hosts (HTTP and HTTPS) and bare IPs, hidden version and HSTS, the
 service4→service2 call and the blocked internal path, the 200/429 split under
 load, the strict `/login` limit, and client-IP spoofing protection. TLS is
 verified against `certs/local-ca.crt` (no `-k`).
+
+### Test by hand with curl
+
+nginx picks the service by the `Host` header, which a browser takes from the URL.
+curl can send that header itself, so you can test without touching the hosts file:
+connect to `127.0.0.1` and say which site you want (PowerShell: `curl.exe`).
+
+```bash
+curl -i -H "Host: service1.mydomain.test" http://127.0.0.1/   # 200, "Mock Service 1"
+curl -i -H "Host: unknown.mydomain.test"  http://127.0.0.1/   # "Empty reply": refused
+docker compose stop service2
+sleep 12                                                       # nginx caches DNS for 10s
+curl -i -H "Host: service2.mydomain.test" http://127.0.0.1/   # 502, proxy still up
+curl -i -H "Host: service1.mydomain.test" http://127.0.0.1/   # 200, others unaffected
+docker compose start service2
+```
 
 Validate the config alone: `docker compose run --rm --no-deps proxy nginx -t`
 
