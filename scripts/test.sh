@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end test of the running stack.
-# Uses curl in a container (HTTP/2, parallel requests, same on every OS) and
-# trusts certs/local-ca.crt, so TLS is verified for real. No hosts file needed.
+# Check 0 uses this machine's curl against each published site address. All other
+# checks use curl in a container on the Docker network (HTTP/2, parallel
+# requests), because containers can't reach loopback-only published ports.
+# TLS is verified against certs/local-ca.crt. No hosts file needed.
 #
 # Usage: scripts/test.sh                (stack must run: docker compose up -d)
-#   TARGET=host    (default) through the published host ports, like a browser
-#   TARGET=direct  straight to the proxy container on the Docker network; same
-#                  nginx config, but skips port publishing (use it if another
-#                  program on your machine already holds port 80 or 443)
 # For the trusted-proxy check, run the proxy in test mode first:
 #   REAL_IP_MODE=test docker compose up -d proxy    (back: docker compose up -d proxy)
 #
@@ -23,7 +21,6 @@ NETWORK=$(env_get PROXY_NETWORK)
 TRUSTED_IP=$(env_get REAL_IP_TEST_TRUSTED)
 CURL_IMAGE=curlimages/curl:8.17.0
 LOAD_REQUESTS=${LOAD_REQUESTS:-60}
-TARGET=${TARGET:-host}
 
 # Compose service name from the variable prefix: DAILY_DIGEST -> daily-digest
 SERVICES=$(sed -nE 's/^([A-Z0-9_]+)_HOST=.*/\1/p' .env | tr 'A-Z_' 'a-z-')
@@ -34,13 +31,9 @@ host_of() { env_get "$(tr 'a-z-' 'A-Z_' <<<"$1")_HOST"; }
 read -r FIRST SECOND _ <<<"$(echo $SERVICES)"   # used by the single-site checks
 FIRST_HOST=$(host_of "$FIRST"); SECOND_HOST=${SECOND:+$(host_of "$SECOND")}
 
-if [ "$TARGET" = direct ]; then
-  PROXY_IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" \
-             "$(docker compose ps -q proxy)")
-  RUN_NET=(--network "$NETWORK"); ADDR=$PROXY_IP; HTTP_PORT=80; HTTPS_PORT=443
-else
-  RUN_NET=(); ADDR=host-gateway; HTTP_PORT=$(env_get HTTP_PORT); HTTPS_PORT=$(env_get HTTPS_PORT)
-fi
+PROXY_ID=$(docker compose ps -q proxy)
+ADDR=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" "$PROXY_ID")
+RUN_NET=(--network "$NETWORK")
 ADD_HOSTS=(--add-host "bare-ip:$ADDR" --add-host "unknown.$DOMAIN:$ADDR")
 for s in $SERVICES; do ADD_HOSTS+=(--add-host "$(host_of "$s"):$ADDR"); done
 
@@ -53,16 +46,30 @@ check() { # check "<description>" "<actual>" "<expected regex>"
   if [[ "$2" =~ $3 ]]; then echo "  PASS  $1  ->  $2"; pass=$((pass+1))
   else echo "  FAIL  $1  ->  got: '$2', expected: /$3/"; fail=$((fail+1)); fi
 }
-url() { # url http|https <host> <path>
-  local port=$HTTPS_PORT; [ "$1" = http ] && port=$HTTP_PORT
-  echo "$1://$2:$port$3"
-}
+url() { echo "$1://$2$3"; }   # url http|https <host> <path>
 status() { c -o /dev/null -w '%{http_code}' "$1"; }
 repeat() { # repeat <n> <url>  ->  "-o /dev/null <url>" n times (one -o per URL)
   local i; for ((i = 0; i < $1; i++)); do printf -- '-o\n/dev/null\n%s\n' "$2"; done
 }
 
-echo "Testing via TARGET=$TARGET ($ADDR), sites: $(echo $SERVICES)"
+echo "Testing proxy $ADDR, sites: $(echo $SERVICES)"
+
+echo "== 0. Published addresses on this machine"
+HTTP_PORT=$(env_get HTTP_PORT); HTTPS_PORT=$(env_get HTTPS_PORT)
+for s in $SERVICES; do
+  h=$(host_of "$s"); ip=$(env_get "$(tr 'a-z-' 'A-Z_' <<<"$s")_IP")
+  got=$(curl -s -m 5 -o /dev/null -w '%{http_code}' --resolve "$h:$HTTP_PORT:$ip" "http://$h:$HTTP_PORT/")
+  check "http://$h via $ip:$HTTP_PORT" "$got" "^(200|301)$"
+  body=$(curl -s -m 5 --cacert certs/local-ca.crt --ssl-no-revoke -w '\n%{http_code}' \
+           --resolve "$h:$HTTPS_PORT:$ip" "https://$h:$HTTPS_PORT/")
+  got="$(grep -m1 '^Service:' <<<"$body"), $(tail -1 <<<"$body")"
+  check "https://$h via $ip:$HTTPS_PORT" "$got" "^Service: $s, 200$"
+done
+bound=$(docker inspect -f '{{range $p, $l := .HostConfig.PortBindings}}{{range $l}}{{.HostIp}} {{end}}{{end}}' "$PROXY_ID" \
+          | tr ' ' '\n' | sort -u | tr '\n' ' ')
+open_wide=no; grep -qwE '127\.0\.0\.1|0\.0\.0\.0' <<<"$bound" && open_wide=yes
+check "127.0.0.1 and 0.0.0.0 not used (bound: ${bound% })" "$open_wide" "^no$"
+
 
 # The redirect counts as on when the snippet has an uncommented "return 301".
 if grep -qE '^[[:space:]]*return 301' proxy/templates/snippets/https-redirect.conf.template; then

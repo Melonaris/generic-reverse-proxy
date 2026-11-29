@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Prints hosts-file lines for every <NAME>_HOST in .env, for local testing.
-# Usage: scripts/hosts-entries.sh [IP]   (default 127.0.0.1)
+# Prints one hosts-file line (<NAME>_IP <NAME>_HOST) per site in .env.
+# Usage: scripts/hosts-entries.sh
 # Add the output to your hosts file (needs admin rights):
 #   Windows: C:\Windows\System32\drivers\etc\hosts
 #   macOS/Linux: /etc/hosts
 set -euo pipefail
 cd "$(dirname "$0")/.."
-IP=${1:-127.0.0.1}
+value() { sed -nE "s/^$1=([^[:space:]#\"]+).*/\1/p" .env; }
 echo "# generic-reverse-proxy (local)"
-sed -nE "s/^[A-Z0-9_]+_HOST=([^[:space:]#\"]+).*/$IP \1/p" .env
+for p in $(sed -nE 's/^([A-Z0-9_]+)_HOST=.*/\1/p' .env); do
+  echo "$(value "${p}_IP") $(value "${p}_HOST")"
+done
