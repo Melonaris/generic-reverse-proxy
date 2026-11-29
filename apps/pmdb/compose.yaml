@@ -1,6 +1,6 @@
 # pmdb: web app and database. Included by the main compose.yaml, so
 # "docker compose up -d" in the project folder starts it together with the proxy.
-# Settings: apps/pmdb/.env (compose) and apps/pmdb/app.env (app secrets).
+# Settings: apps/pmdb/.env (used by compose and handed to the app).
 # The image is built in the pmdb source project, never here.
 
 services:
@@ -8,12 +8,15 @@ services:
     image: postgres:17
     container_name: pmdb-db        # pmdb's backup.sh and restore.sh expect this name
     restart: unless-stopped
+    # Set on every start: an existing database keeps the zone it was created with.
+    command: ["postgres", "-c", "timezone=${TZ}", "-c", "log_timezone=${TZ}"]
     environment:
       # Only used when the volume is empty. To change the password of an existing
       # database, see "pmdb" in the README.
       POSTGRES_DB: ${POSTGRES_DB:?set it in apps/pmdb/.env}
       POSTGRES_USER: ${POSTGRES_USER:?set it in apps/pmdb/.env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in apps/pmdb/.env}
+      TZ: ${TZ:?set it in the main .env}
     volumes:
       - pmdb-pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -33,13 +36,11 @@ services:
         condition: service_healthy
       proxy:
         condition: service_healthy
-    env_file:
-      - path: app.env
-        format: raw                # keeps the $ characters in the password hashes
+    env_file: [.env]               # every pmdb setting reaches the app
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://pmdb-db:5432/${POSTGRES_DB}
       SERVER_PORT: ${MOVIES_PORT:?set it in the main .env}
-      TZ: ${TZ:-UTC}
+      TZ: ${TZ:?set it in the main .env}
     networks:
       pmdb:
       proxy:

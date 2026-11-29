@@ -50,6 +50,7 @@ services:
       # Let's Encrypt certificates from the certbot container (git-ignored).
       - ./letsencrypt:/etc/letsencrypt:ro
     environment:
+      TZ: ${TZ:?}
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
       # Only these variable names are substituted in templates.
       NGINX_ENVSUBST_FILTER: "^(DOMAIN|SSL_|HSTS_|RATE_LIMIT|STRICT_RATE_LIMIT|CONN_LIMIT|CLIENT_|SEND_TIMEOUT|KEEPALIVE_TIMEOUT|PROXY_|WORKER_|REAL_IP_)|_(HOST|PORT)$$"
@@ -94,6 +95,7 @@ services:
       - ./letsencrypt:/etc/letsencrypt
       - ./scripts/certbot-entrypoint.sh:/certbot-entrypoint.sh:ro
     environment:
+      TZ: ${TZ:?}
       DOMAIN: ${DOMAIN:?}
       CF_API_TOKEN: ${CF_API_TOKEN:-}
       LE_EMAIL: ${LE_EMAIL:-}
@@ -110,6 +112,7 @@ services:
     # only starts when that profile is requested. Delete this line to activate.
     profiles: [disabled]
     environment:
+      TZ: ${TZ:?}
       NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
       SERVICE_NAME: daily-digest
       PORT: ${DAILY_DIGEST_PORT:?}
