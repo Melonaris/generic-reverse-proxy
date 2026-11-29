@@ -1,8 +1,8 @@
 # All settings come from .env (copy .env.example to .env first).
 name: reverse-proxy
 
-# Shared settings for the demo backends: same nginx image, internal only.
-x-mock: &mock
+# Shared settings for the placeholder sites: plain nginx, internal only.
+x-placeholder: &placeholder
   image: nginx:${NGINX_VERSION:?set NGINX_VERSION in .env}-alpine
   restart: unless-stopped
   networks: [proxy]
@@ -10,7 +10,9 @@ x-mock: &mock
   depends_on:
     proxy:
       condition: service_healthy
-  # No "ports:" here: backends are reachable only through the proxy.
+  volumes:
+    - ./placeholder/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+  # No "ports:" here: the proxy reaches sites over the Docker network.
 
 services:
   # The single entry point. The only container that publishes ports.
@@ -42,7 +44,12 @@ services:
     environment:
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
       # Only these variable names are substituted in templates.
-      NGINX_ENVSUBST_FILTER: "^(DOMAIN|SSL_|HSTS_|RATE_LIMIT|STRICT_RATE_LIMIT|CONN_LIMIT|CLIENT_|SEND_TIMEOUT|KEEPALIVE_TIMEOUT|PROXY_|WORKER_|REAL_IP_)"
+      NGINX_ENVSUBST_FILTER: "^(DOMAIN|SSL_|HSTS_|RATE_LIMIT|STRICT_RATE_LIMIT|CONN_LIMIT|CLIENT_|SEND_TIMEOUT|KEEPALIVE_TIMEOUT|PROXY_|WORKER_|REAL_IP_)|_(HOST|PORT)$$"
+      # Site addresses from .env, used in proxy/templates/conf.d/.
+      MOVIES_HOST: ${MOVIES_HOST:?}
+      MOVIES_PORT: ${MOVIES_PORT:?}
+      DAILY_DIGEST_HOST: ${DAILY_DIGEST_HOST:?}
+      DAILY_DIGEST_PORT: ${DAILY_DIGEST_PORT:?}
       DOMAIN: ${DOMAIN:?}
       SSL_CERT: ${SSL_CERT:?}
       SSL_KEY: ${SSL_KEY:?}
@@ -86,33 +93,22 @@ services:
       LE_DNS_PROPAGATION_SECONDS: ${LE_DNS_PROPAGATION_SECONDS:-30}
     # Uses the default network: it only needs outbound internet access.
 
-  service1:
-    <<: *mock
-    volumes:
-      - ./mocks/service1/html:/usr/share/nginx/html:ro
-
-  service2:
-    <<: *mock
-    volumes:
-      - ./mocks/service2/html:/usr/share/nginx/html:ro
-      - ./mocks/service2/default.conf:/etc/nginx/conf.d/default.conf:ro
-
-  service3:
-    <<: *mock
-    volumes:
-      - ./mocks/service3/default.conf:/etc/nginx/conf.d/default.conf:ro
-
-  service4:
-    <<: *mock
-    volumes:
-      - ./mocks/service4/html:/usr/share/nginx/html:ro
-      # Rendered to /etc/nginx/conf.d/default.conf by the image at start.
-      - ./mocks/service4/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+  # --- Sites --------------------------------------------------------------------
+  # Placeholders for now. To use a real app, replace its block as shown in the
+  # README ("Replace a placeholder with your app").
+  movies:
+    <<: *placeholder
     environment:
-      NGINX_ENVSUBST_FILTER: "^MESSAGE_"
-      # Which service to ask (Docker service name:port) and who is asking.
-      MESSAGE_PEER: ${SERVICE4_MESSAGE_PEER:?}
-      MESSAGE_FROM_NAME: service 4
+      NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
+      SERVICE_NAME: movies
+      PORT: ${MOVIES_PORT:?}
+
+  daily-digest:
+    <<: *placeholder
+    environment:
+      NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
+      SERVICE_NAME: daily-digest
+      PORT: ${DAILY_DIGEST_PORT:?}
 
 networks:
   proxy:

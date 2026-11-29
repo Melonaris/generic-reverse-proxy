@@ -1,17 +1,18 @@
-# service3 - echoes request details, has a rate-limited login
-#   public:  https://service3.${DOMAIN}
-#   backend: container "service3", port 80 (on the shared Docker network)
+# daily-digest
+#   public:  ${DAILY_DIGEST_HOST}
+#   backend: container "daily-digest", port ${DAILY_DIGEST_PORT} (Docker network only)
+#   Both values are set in .env.
 server {
     listen 80;
     listen 443 ssl;
     http2  on;
-    server_name service3.${DOMAIN};
+    server_name ${DAILY_DIGEST_HOST};
 
     include /etc/nginx/snippets/https-redirect.conf;
     include /etc/nginx/snippets/ssl.conf;
     include /etc/nginx/snippets/limits.conf;
 
-    set $backend service3:80;
+    set $backend daily-digest:${DAILY_DIGEST_PORT};
 
     location / {
         include /etc/nginx/snippets/proxy.conf;

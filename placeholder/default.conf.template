@@ -1,0 +1,12 @@
+# Placeholder for a site: answers with its own name and what it received.
+# Replace it by giving the service a real image in compose.yaml.
+# ${SERVICE_NAME} and ${PORT} come from compose.yaml (the port is set in .env).
+server {
+    listen ${PORT};
+    default_type text/plain;
+    charset utf-8;
+
+    location / {
+        return 200 "Service: ${SERVICE_NAME}\n\nhost:              $host\nport:              $server_port (inside Docker only)\nuri:               $request_uri\nX-Real-IP:         $http_x_real_ip\nX-Forwarded-For:   $http_x_forwarded_for\nX-Forwarded-Proto: $http_x_forwarded_proto\n";
+    }
+}

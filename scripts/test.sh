@@ -10,6 +10,9 @@
 #                  program on your machine already holds port 80 or 443)
 # For the trusted-proxy check, run the proxy in test mode first:
 #   REAL_IP_MODE=test docker compose up -d proxy    (back: docker compose up -d proxy)
+#
+# Sites are read from .env (<NAME>_HOST). The content checks expect the
+# placeholder pages; adjust them once real apps replace the placeholders.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1
@@ -22,9 +25,11 @@ CURL_IMAGE=curlimages/curl:8.17.0
 LOAD_REQUESTS=${LOAD_REQUESTS:-60}
 TARGET=${TARGET:-host}
 
-# Services = every "server_name <name>.${DOMAIN}" in conf.d (except the catch-all).
-SERVICES=$(grep -h 'server_name' proxy/templates/conf.d/*.template | grep -v '\*\.' \
-  | sed -nE 's/.*server_name +([a-z0-9-]+)\.\$\{DOMAIN\}.*/\1/p')
+# Compose service name from the variable prefix: DAILY_DIGEST -> daily-digest
+SERVICES=$(sed -nE 's/^([A-Z0-9_]+)_HOST=.*/\1/p' .env | tr 'A-Z_' 'a-z-')
+host_of() { env_get "$(tr 'a-z-' 'A-Z_' <<<"$1")_HOST"; }
+read -r FIRST SECOND _ <<<"$(echo $SERVICES)"   # used by the single-site checks
+FIRST_HOST=$(host_of "$FIRST"); SECOND_HOST=$(host_of "$SECOND")
 
 if [ "$TARGET" = direct ]; then
   PROXY_IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" \
@@ -33,8 +38,8 @@ if [ "$TARGET" = direct ]; then
 else
   RUN_NET=(); ADDR=host-gateway; HTTP_PORT=$(env_get HTTP_PORT); HTTPS_PORT=$(env_get HTTPS_PORT)
 fi
-ADD_HOSTS=(--add-host "bare-ip:$ADDR")
-for s in $SERVICES unknown; do ADD_HOSTS+=(--add-host "$s.$DOMAIN:$ADDR"); done
+ADD_HOSTS=(--add-host "bare-ip:$ADDR" --add-host "unknown.$DOMAIN:$ADDR")
+for s in $SERVICES; do ADD_HOSTS+=(--add-host "$(host_of "$s"):$ADDR"); done
 
 # curl inside a container
 c() { docker run --rm "${RUN_NET[@]}" "${ADD_HOSTS[@]}" -v "$PWD/certs/local-ca.crt:/ca.crt:ro" \
@@ -49,33 +54,37 @@ url() { # url http|https <host> <path>
   local port=$HTTPS_PORT; [ "$1" = http ] && port=$HTTP_PORT
   echo "$1://$2:$port$3"
 }
+status() { c -o /dev/null -w '%{http_code}' "$1"; }
 repeat() { # repeat <n> <url>  ->  "-o /dev/null <url>" n times (one -o per URL)
   local i; for ((i = 0; i < $1; i++)); do printf -- '-o\n/dev/null\n%s\n' "$2"; done
 }
 
-echo "Testing via TARGET=$TARGET ($ADDR), services: $(echo $SERVICES)"
+echo "Testing via TARGET=$TARGET ($ADDR), sites: $(echo $SERVICES)"
 
 # The redirect counts as on when the snippet has an uncommented "return 301".
 if grep -qE '^[[:space:]]*return 301' proxy/templates/snippets/https-redirect.conf.template; then
   echo "== 1. HTTP -> HTTPS redirect"
   for s in $SERVICES; do
-    got=$(c -o /dev/null -w '%{http_code} %{redirect_url}' "$(url http "$s.$DOMAIN" /some/path)")
-    check "http://$s.$DOMAIN/some/path" "$got" "^301 https://$s.$DOMAIN/some/path$"
+    h=$(host_of "$s")
+    got=$(c -o /dev/null -w '%{http_code} %{redirect_url}' "$(url http "$h" /some/path)")
+    check "http://$h/some/path" "$got" "^301 https://$h/some/path$"
   done
 else
   echo "== 1. Host-based routing over plain HTTP (redirect is disabled)"
   for s in $SERVICES; do
-    body=$(c -w '\n%{http_code}' "$(url http "$s.$DOMAIN" /)")
-    got="$(grep -oE 'Mock Service [0-9]+' <<<"$body" | head -1), $(tail -1 <<<"$body")"
-    check "http://$s.$DOMAIN/" "$got" "^Mock Service ${s//[!0-9]/}, 200$"
+    h=$(host_of "$s")
+    body=$(c -w '\n%{http_code}' "$(url http "$h" /)")
+    got="$(grep -m1 '^Service:' <<<"$body"), $(tail -1 <<<"$body")"
+    check "http://$h/" "$got" "^Service: $s, 200$"
   done
 fi
 
 echo "== 2. Host-based routing over HTTPS"
 for s in $SERVICES; do
-  body=$(c -w '\n%{http_code} HTTP/%{http_version}' "$(url https "$s.$DOMAIN" /)")
-  got="$(grep -oE 'Mock Service [0-9]+' <<<"$body" | head -1), $(tail -1 <<<"$body")"
-  check "https://$s.$DOMAIN/" "$got" "^Mock Service ${s//[!0-9]/}, 200 HTTP/2$"
+  h=$(host_of "$s")
+  body=$(c -w '\n%{http_code} HTTP/%{http_version}' "$(url https "$h" /)")
+  got="$(grep -m1 '^Service:' <<<"$body"), $(tail -1 <<<"$body")"
+  check "https://$h/" "$got" "^Service: $s, 200 HTTP/2$"
 done
 
 echo "== 3. Unknown hosts are refused"
@@ -87,55 +96,50 @@ c -o /dev/null "$(url http bare-ip /)"; rc=$?
 check "http://<IP without hostname> (444)" "curl exit $rc" "^curl exit (52|56)$"
 
 echo "== 4. Hardening headers"
-hdrs=$(c -o /dev/null -D - "$(url https "service1.$DOMAIN" /)" | tr -d '\r')
+hdrs=$(c -o /dev/null -D - "$(url https "$FIRST_HOST" /)" | tr -d '\r')
 check "Server header hides version" "$(grep -i '^server:' <<<"$hdrs")" "^server: nginx$"
 check "HSTS header set" "$(grep -i '^strict-transport-security:' <<<"$hdrs")" "max-age=[0-9]+"
 
-echo "== 5. Service-to-service call (service4 -> service2 on the Docker network)"
-check "service4 /api/message" "$(c "$(url https "service4.$DOMAIN" /api/message)")" \
-  "^Message from service 2 to service 4$"
-check "service2 /message blocked from outside" \
-  "$(c -o /dev/null -w '%{http_code}' "$(url https "service2.$DOMAIN" /message)")" "^404$"
-
-echo "== 6. General rate limit: $LOAD_REQUESTS parallel requests to service1"
+echo "== 5. General rate limit: $LOAD_REQUESTS parallel requests to $FIRST"
 sleep 3   # let the per-IP bucket refill after the tests above
-mapfile -t args < <(repeat "$LOAD_REQUESTS" "$(url https "service1.$DOMAIN" /)")
+mapfile -t args < <(repeat "$LOAD_REQUESTS" "$(url https "$FIRST_HOST" /)")
 split=$(c --parallel --parallel-immediate --parallel-max "$LOAD_REQUESTS" -w '%{http_code}\n' "${args[@]}" \
           | sort | uniq -c | awk '{printf "%s x %s, ", $1, $2}')
 echo "        status split: ${split%, }"
 check "some requests allowed" "$split" "x 200"
 check "excess requests get 429" "$split" "x 429"
 
-echo "== 7. Strict limit on /login (service3)"
+echo "== 6. Strict limit on /login ($FIRST)"
 sleep 2
-mapfile -t args < <(repeat 8 "$(url https "service3.$DOMAIN" /login)")
+mapfile -t args < <(repeat 8 "$(url https "$FIRST_HOST" /login)")
 codes=$(c -w '%{http_code} ' "${args[@]}")
 check "8 quick requests: first ones allowed, then 429" "$codes" "^200 (200 )*429 (429 )*$"
 
-echo "== 8. Client IP detection (spoofed CF-Connecting-IP header)"
+echo "== 7. Client IP detection (spoofed CF-Connecting-IP header)"
+sleep 3
 mode=$(docker compose exec -T proxy printenv REAL_IP_MODE 2>/dev/null | tr -d '\r')
 echo "        proxy runs with REAL_IP_MODE=$mode"
-got=$(c -H 'CF-Connecting-IP: 203.0.113.7' "$(url https "service3.$DOMAIN" /)" | awk '/X-Real-IP/ {print $2}')
+got=$(c -H 'CF-Connecting-IP: 203.0.113.7' "$(url https "$FIRST_HOST" /)" | awk '/X-Real-IP/ {print $2}')
 check "untrusted client cannot fake its IP (backend sees real peer)" "$got" "^[0-9.]+$"
 [ "$got" = "203.0.113.7" ] && { echo "  FAIL  spoofed header was trusted"; fail=$((fail+1)); }
 if [ "$mode" = test ]; then
   got=$(docker run --rm --network "$NETWORK" --ip "$TRUSTED_IP" -v "$PWD/certs/local-ca.crt:/ca.crt:ro" \
-        "$CURL_IMAGE" -s --cacert /ca.crt --connect-to "service3.$DOMAIN:443:proxy:443" \
-        -H 'CF-Connecting-IP: 203.0.113.7' "https://service3.$DOMAIN/" | awk '/X-Real-IP/ {print $2}')
+        "$CURL_IMAGE" -s --cacert /ca.crt --connect-to "$FIRST_HOST:443:proxy:443" \
+        -H 'CF-Connecting-IP: 203.0.113.7' "https://$FIRST_HOST/" | awk '/X-Real-IP/ {print $2}')
   check "trusted 'Cloudflare' at $TRUSTED_IP passes the real client IP" "$got" "^203\.0\.113\.7$"
 else
   echo "  SKIP  trusted-proxy check (needs REAL_IP_MODE=test, see header of this script)"
 fi
 
-echo "== 9. A stopped service gives 502; the proxy and other services stay up"
-trap 'docker compose start service1 >/dev/null 2>&1' EXIT   # restart it even if interrupted
-docker compose stop service1 >/dev/null 2>&1
+echo "== 8. A stopped service gives 502; the proxy and other services stay up"
+trap 'docker compose start "$FIRST" >/dev/null 2>&1' EXIT   # restart it even if interrupted
+docker compose stop "$FIRST" >/dev/null 2>&1
 sleep 12   # nginx caches DNS answers for 10s
-check "stopped service1" "$(c -o /dev/null -w '%{http_code}' "$(url https "service1.$DOMAIN" /)")" "^502$"
-check "service2 still answers" "$(c -o /dev/null -w '%{http_code}' "$(url https "service2.$DOMAIN" /)")" "^200$"
-docker compose start service1 >/dev/null 2>&1
+check "stopped $FIRST" "$(status "$(url https "$FIRST_HOST" /)")" "^502$"
+check "$SECOND still answers" "$(status "$(url https "$SECOND_HOST" /)")" "^200$"
+docker compose start "$FIRST" >/dev/null 2>&1
 sleep 12
-check "service1 is back, without restarting the proxy" "$(c -o /dev/null -w '%{http_code}' "$(url https "service1.$DOMAIN" /)")" "^200$"
+check "$FIRST is back, without restarting the proxy" "$(status "$(url https "$FIRST_HOST" /)")" "^200$"
 trap - EXIT
 
 echo
