@@ -27,9 +27,12 @@ TARGET=${TARGET:-host}
 
 # Compose service name from the variable prefix: DAILY_DIGEST -> daily-digest
 SERVICES=$(sed -nE 's/^([A-Z0-9_]+)_HOST=.*/\1/p' .env | tr 'A-Z_' 'a-z-')
+# Skip sites that are switched off in compose.yaml (they have a profile).
+ACTIVE=$(docker compose config --services)
+SERVICES=$(for s in $SERVICES; do grep -qE "^$s[[:space:]]*$" <<<"$ACTIVE" && echo "$s"; done)
 host_of() { env_get "$(tr 'a-z-' 'A-Z_' <<<"$1")_HOST"; }
 read -r FIRST SECOND _ <<<"$(echo $SERVICES)"   # used by the single-site checks
-FIRST_HOST=$(host_of "$FIRST"); SECOND_HOST=$(host_of "$SECOND")
+FIRST_HOST=$(host_of "$FIRST"); SECOND_HOST=${SECOND:+$(host_of "$SECOND")}
 
 if [ "$TARGET" = direct ]; then
   PROXY_IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" \
@@ -136,7 +139,11 @@ trap 'docker compose start "$FIRST" >/dev/null 2>&1' EXIT   # restart it even if
 docker compose stop "$FIRST" >/dev/null 2>&1
 sleep 12   # nginx caches DNS answers for 10s
 check "stopped $FIRST" "$(status "$(url https "$FIRST_HOST" /)")" "^502$"
-check "$SECOND still answers" "$(status "$(url https "$SECOND_HOST" /)")" "^200$"
+if [ -n "$SECOND" ]; then
+  check "$SECOND still answers" "$(status "$(url https "$SECOND_HOST" /)")" "^200$"
+else
+  echo "  SKIP  other sites still answer (only one site is active)"
+fi
 docker compose start "$FIRST" >/dev/null 2>&1
 sleep 12
 check "$FIRST is back, without restarting the proxy" "$(status "$(url https "$FIRST_HOST" /)")" "^200$"

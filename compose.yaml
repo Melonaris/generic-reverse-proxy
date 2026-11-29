@@ -105,6 +105,9 @@ services:
 
   daily-digest:
     <<: *placeholder
+    # Deactivated until the app is migrated to Docker: a service with a profile
+    # only starts when that profile is requested. Delete this line to activate.
+    profiles: [disabled]
     environment:
       NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
       SERVICE_NAME: daily-digest
