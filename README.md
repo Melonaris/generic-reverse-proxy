@@ -1,7 +1,7 @@
 # generic-reverse-proxy
 
 One nginx entry point on ports 80/443 that routes requests to Docker services by
-hostname (`movies.schwiede.com` → `movies` container, `daily-digest.schwiede.com`
+hostname (`movies.schwiede.com` → pmdb app, `daily-digest.schwiede.com`
 → `daily-digest` container). Only nginx publishes ports: the sites are reached
 over the Docker network and open nothing on your machine. The proxy listens only
 on one loopback address per site, so `127.0.0.1` stays free for other work:
@@ -19,7 +19,7 @@ Features:
 - **Basic protection:** unknown hosts are refused, slow clients time out, uploads are size-limited, and the nginx version is hidden.
 - **Configuration:** every address, port and limit is set in one file (`.env`), which Compose and the nginx templates read. The hosts file is the exception.
 - **Local and production:** a trusted local CA for warning-free local HTTPS, and Let's Encrypt wildcard certificates for production.
-- **Sites:** `movies` and `daily-digest`, currently placeholders that show which service answered, plus a test script. `daily-digest` is deactivated until it is migrated ([TODO.md](TODO.md)).
+- **Apps:** each app has its own folder under `apps/`. `movies` is the pmdb app with its database; `daily-digest` is a placeholder, deactivated until it is migrated ([TODO.md](TODO.md)).
 
 ## Requirements
 
@@ -34,9 +34,11 @@ Features:
 ## Quick start (local)
 
 ```bash
-cp .env.example .env                 # all settings live here
+cp .env.example .env                 # host names, addresses, ports, limits
+cp apps/pmdb/.env.example apps/pmdb/.env           # fill in, see "pmdb"
+cp apps/pmdb/app.env.example apps/pmdb/app.env     # fill in, see "pmdb"
 scripts/gen-local-certs.sh           # local CA + *.schwiede.com certificate
-docker compose up -d --build         # proxy + every active site
+docker compose up -d --build         # proxy, pmdb app and database
 scripts/test.sh                      # end-to-end checks (takes a few minutes)
 ```
 
@@ -46,12 +48,14 @@ at start.
 Then, to use it in a browser:
 1. **Add hosts entries**: `scripts/hosts-entries.sh` prints the lines; paste them
    into `C:\Windows\System32\drivers\etc\hosts` (as admin) or `/etc/hosts`.
-2. Open <http://movies.schwiede.com>.
+2. Open <https://movies.schwiede.com> after trusting the local CA (below). pmdb's
+   login needs HTTPS: its cookie is not kept on plain HTTP.
 
 While those hosts entries exist, this computer reaches your local setup instead
 of any real site with these names.
 
-HTTPS comes next: the steps are in [TODO.md](TODO.md).
+The pmdb image must exist and the volume `pmdb-pgdata` too (see "pmdb").
+The remaining HTTPS steps are in [TODO.md](TODO.md).
 
 Stop with `docker compose down`.
 
@@ -82,7 +86,9 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 
 ```
 .
-├── compose.yaml                  proxy, sites, certbot (prod profile), network
+├── compose.yaml                  proxy, placeholders, certbot, network, app includes
+├── apps/
+│   └── pmdb/                     compose.yaml, .env.example, app.env.example
 ├── TODO.md                       open tasks (local HTTPS)
 ├── .env.example                  every setting, documented; copy to .env (git-ignored)
 ├── proxy/
@@ -142,66 +148,116 @@ Apply changes:
 - edited a template → `scripts/reload.sh` (tests the config first, no downtime)
 - edited `.env` → `docker compose up -d` (recreates containers whose settings changed)
 
+## Apps
+
+Each real app lives in `apps/<name>/` with its own compose file and env files, and
+is listed under `include:` in the main `compose.yaml`. `docker compose up -d` in
+the project folder starts the proxy and all apps.
+
+| Rule | pmdb example |
+|---|---|
+| Prefix every service, network and volume with the app name | `pmdb-app`, `pmdb-db`, `pmdb-pgdata` |
+| Databases only on the app's private network | network `pmdb` |
+| Only the web service joins `proxy`, with the site's name as alias | alias `movies` |
+| Name an image, don't build it here | `pmdb-app:${PMDB_VERSION}` |
+| No `ports:` | the proxy reaches the app over Docker |
+
+All apps are one Compose project: `docker compose down` stops them all. To work on
+one, name its services: `docker compose logs -f pmdb-app`,
+`docker compose stop pmdb-app pmdb-db`. To remove an app, delete its `include`
+line and run `docker compose up -d --remove-orphans`.
+
+## pmdb
+
+Source and image come from the separate `personal-movie-database` project. The data
+is in the Docker volume `pmdb-pgdata`, which is declared `external`: Compose never
+creates or deletes it. On a new machine create it once with
+`docker volume create pmdb-pgdata`.
+
+| File (git-ignored) | Contents |
+|---|---|
+| `apps/pmdb/.env` | `PMDB_VERSION`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `TZ` |
+| `apps/pmdb/app.env` | the same `POSTGRES_*` values, password hashes, ranking secret, TMDB key |
+
+**Don't run the source project's own `docker compose up` for `db` or `app`:** it
+uses the same container names and the same data volume.
+
+**New version**
+1. Back up (below).
+2. In the pmdb source folder: `docker build -t pmdb-app:1.0.1 .`
+3. Set `PMDB_VERSION=1.0.1` in `apps/pmdb/.env`, then `docker compose up -d`.
+
+The app may migrate the database on start. Going back to an older version can then
+require restoring the backup.
+
+**Backup and restore** (Git Bash, in the pmdb source folder)
+```bash
+scripts/backup.sh                                  # writes backups/pmdb-<time>.dump
+docker stop pmdb-app                               # restore refuses while the app runs
+scripts/restore.sh backups/pmdb-<time>.dump        # replaces the whole database
+docker start pmdb-app
+```
+
+**Change the database password.** Editing the files alone does nothing, because
+Postgres reads them only for an empty volume.
+```powershell
+docker exec -it pmdb-db sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB'
+```
+Type `\password`, enter the new one twice, then `\q`. Put the same value into
+`apps/pmdb/.env` **and** `apps/pmdb/app.env` (letters and digits only), then run
+`docker compose up -d`. If you also run pmdb from source, update its `.env` files.
+
 ## Add a service
 
-Example: a `photos` site on port 8743.
+Example: a `photos` app on port 8743.
 
 | File | What to add |
 |---|---|
 | `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com`, `PHOTOS_IP=127.255.255.252`, `PHOTOS_PORT=8743` |
 | `compose.yaml`, `proxy` → `environment` | `PHOTOS_HOST: ${PHOTOS_HOST:?}` and `PHOTOS_PORT: ${PHOTOS_PORT:?}` |
 | `compose.yaml`, `proxy` ports | `"${PHOTOS_IP:?}:${HTTP_PORT:?}:80"` and `"${PHOTOS_IP:?}:${HTTPS_PORT:?}:443"` |
-| `compose.yaml`, `services` | the block below, **without** `ports:` |
-| `proxy/templates/conf.d/photos.conf.template` | a copy of `movies.conf.template`; replace `movies` with `photos` and `MOVIES_` with `PHOTOS_` |
+| `proxy/templates/conf.d/photos.conf.template` | a copy of `movies.conf.template`; replace `movies` with `photos` and `MOVIES_` with `PHOTOS_`, adjust the login path |
+| `apps/photos/compose.yaml` and `include:` | the app (below), or a placeholder block in `compose.yaml` |
 | hosts file | `127.255.255.252 photos.schwiede.com` |
 
 A site can also share an existing address: set its `_IP` to that address and skip
 the `ports` lines (the same address can't be listed twice).
 
 ```yaml
-  photos:                        # placeholder; see below for a real app
-    <<: *placeholder
-    environment:
-      NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
-      SERVICE_NAME: photos
-      PORT: ${PHOTOS_PORT:?}
-```
-
-Then run `docker compose up -d` and commit:
-`git add -A && git commit -m "feat: add photos service"`
-
-The variable prefix must match the service name (`daily-digest` →
-`DAILY_DIGEST_`), because the scripts find sites that way.
-
-## Replace a placeholder with your app
-
-Only `compose.yaml` changes. Replace the site's whole block:
-
-```yaml
-  movies:
-    image: your/movies-image:1.0   # or "build: ../movies"
+# apps/photos/compose.yaml
+services:
+  photos-app:
+    image: photos:1.0.0
     restart: unless-stopped
-    networks: [proxy]
     depends_on:                    # start only after the proxy is healthy
       proxy:
         condition: service_healthy
     environment:
-      PORT: ${MOVIES_PORT:?}       # use the setting your app reads its port from
+      PORT: ${PHOTOS_PORT:?}       # use the setting your app reads its port from
+    networks:
+      proxy:
+        aliases: [photos]          # the name nginx forwards to
 ```
 
-- The app must listen on `MOVIES_PORT` **on `0.0.0.0`** inside the container. An
-  app bound to `127.0.0.1` can't be reached by the proxy (502).
-- If the app's port can't be changed, set `MOVIES_PORT` to the port it uses.
-- The site needs no `ports:` entry of its own.
-- A service from another compose project can join with
-  `networks: { proxy: { external: true, name: proxy-net } }`. `depends_on` can't
-  point to another project, so start this proxy first.
+- The app must listen on that port **on `0.0.0.0`** inside the container. An app
+  bound to `127.0.0.1` can't be reached by the proxy (502).
+- A placeholder instead (in `compose.yaml`, under `services`):
+  ```yaml
+    photos:
+      <<: *placeholder
+      environment:
+        NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
+        SERVICE_NAME: photos
+        PORT: ${PHOTOS_PORT:?}
+  ```
+- The variable prefix must match the site name (`daily-digest` → `DAILY_DIGEST_`),
+  because the scripts find sites that way.
 
-Services reach each other directly by name, for example
-`http://daily-digest:8742`, without the proxy, TLS or rate limits.
+Then run `docker compose up -d` and commit, e.g. `feat: add photos service`.
 
-Unknown or removed hosts are refused automatically. A stopped site returns 502
-and does not stop nginx.
+Services on a shared network reach each other by name, without the proxy, TLS or
+rate limits. Unknown or removed hosts are refused automatically. A stopped site
+returns 502 and does not stop nginx.
 
 ## Change an address
 
@@ -269,7 +325,7 @@ Each client IP gets a "bucket" (nginx `limit_req`, leaky bucket):
 |---|---|---|
 | `RATE_LIMIT` | `10r/s` | sustained rate per IP |
 | `RATE_LIMIT_BURST` | `20` | extra requests allowed at once; served without delay (`nodelay`) |
-| `STRICT_RATE_LIMIT` | `1r/s` | for `/login` and `/api/auth` on every site |
+| `STRICT_RATE_LIMIT` | `1r/s` | login: `/api/auth/login` (pmdb), `/login` and `/api/auth` (daily-digest) |
 | `STRICT_RATE_LIMIT_BURST` | `3` | so 4 quick login attempts pass, then 429 |
 | `CONN_LIMIT_PER_IP` | `10` | open connections (HTTP/1.1) or in-flight requests (HTTP/2) per IP |
 
@@ -353,10 +409,12 @@ LOAD_REQUESTS=100 scripts/test.sh
 
 Checks: each published address on this machine, HTTP routing per site (or the HTTPS redirect once it is enabled), HTTPS
 routing + HTTP/2 per site, refused unknown hosts (HTTP and HTTPS) and bare IPs,
-hidden version and HSTS, the 200/429 split under load, the strict `/login` limit,
-client-IP spoofing protection, and a stopped site (502). TLS is verified against
-`certs/local-ca.crt` (no `-k`). The content checks expect the placeholder pages,
-so adjust them once real apps are in place.
+hidden version and HSTS, the 200/429 split under load and the strict login limit.
+TLS is verified against `certs/local-ca.crt` (no `-k`).
+
+Client-IP spoofing and the stopped-site check (502) need an active placeholder.
+Real apps are only expected to answer: the test never stops them and sends them no
+passwords (the login limit is checked with plain GET requests).
 
 ### Test by hand with curl
 
@@ -365,12 +423,12 @@ curl can send that header itself, so you can test without touching the hosts fil
 connect to a site address and say which site you want (PowerShell: `curl.exe`).
 
 ```bash
-curl -i -H "Host: movies.schwiede.com"  http://127.255.255.254/   # 200, "Service: movies"
+curl -i -H "Host: movies.schwiede.com"  http://127.255.255.254/   # 200, the pmdb page
 curl -i -H "Host: unknown.schwiede.com" http://127.255.255.254/   # "Empty reply": refused
-docker compose stop movies
+docker compose stop pmdb-app
 sleep 12                                                          # nginx caches DNS for 10s
 curl -i -H "Host: movies.schwiede.com"  http://127.255.255.254/   # 502, proxy still up
-docker compose start movies
+docker compose start pmdb-app
 ```
 
 Validate the config alone: `docker compose run --rm --no-deps proxy nginx -t`
@@ -402,7 +460,7 @@ templates and scripts, the placeholder, `.env.example` (no secrets),
 
 | Ignored | Why |
 |---|---|
-| `.env`, `.env.*` (not `.env.example`) | your local settings and the Cloudflare API token |
+| `.env`, `.env.*`, `*.env` (not the `.example` files) | your local settings and the Cloudflare API token |
 | `certs/*`, `*.pem`, `*.key`, `*.crt` | private keys; a leaked CA key lets anyone fake your local sites |
 | `letsencrypt/`, `certbot/` | Let's Encrypt account key and issued certificates |
 | `*.htpasswd` | password hashes |
@@ -433,7 +491,7 @@ Rules:
 - [ ] Review rate limits for real traffic; add strict limits for every login/upload path
 - [ ] In `compose.yaml`, replace the per-site loopback `ports` lines with
       `"80:80"` and `"443:443"`, so the proxy is reachable from outside
-- [ ] Replace the placeholders with the real apps
+- [ ] Replace the remaining placeholders with the real apps
 - [ ] Every site without its own login has basic auth (or stays internal)
 - [ ] Optional hardening when needed: IP allow/deny lists, geo-blocking,
       user-agent blocking, fail2ban reading the proxy's 429/444 log lines

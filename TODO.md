@@ -2,8 +2,8 @@
 
 ## HTTPS locally
 
-Until this is done, services are used over plain HTTP. HTTPS on port 443 already
-works for clients that trust the local CA; only the redirect is switched off.
+pmdb (movies) needs HTTPS for its login. HTTPS on port 443 already works for
+clients that trust the local CA; only the redirect is switched off.
 
 - [ ] Create the certificates if `certs/` is empty: `scripts/gen-local-certs.sh`
 - [ ] Import `certs/local-ca.crt` into the trust store (README, "Trust the local CA")
@@ -23,6 +23,6 @@ so `daily-digest.schwiede.com` returns 502.
 - [ ] Make it listen on `0.0.0.0` and the port `DAILY_DIGEST_PORT`
 - [ ] Keep its data in a volume and its secrets in an ignored env file, not in the image
 - [ ] Run its scheduled job in Docker as well
-- [ ] Replace the placeholder block in `compose.yaml` (README, "Replace a placeholder with your app")
-      and delete the `profiles` line
+- [ ] Create `apps/daily-digest/compose.yaml` (README, "Add a service"), add it to `include:`
+      and delete the placeholder block in `compose.yaml`
 - [ ] Disable the Windows scheduled tasks "DailyDigest Server" and "DailyDigest Run"
