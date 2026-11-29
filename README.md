@@ -3,7 +3,13 @@
 One nginx entry point on ports 80/443 that routes requests to Docker services by
 hostname (`movies.schwiede.com` → `movies` container, `daily-digest.schwiede.com`
 → `daily-digest` container). Only nginx publishes ports: the sites are reached
-over the Docker network and open nothing on your machine.
+over the Docker network and open nothing on your machine. The proxy listens only
+on one loopback address per site, so `127.0.0.1` stays free for other work:
+
+| Site | Address on this machine |
+|---|---|
+| `movies.schwiede.com` | `127.255.255.254` |
+| `daily-digest.schwiede.com` | `127.255.255.253` |
 
 Features:
 - **Routing:** host-based routing over a shared Docker network.
@@ -115,9 +121,9 @@ All settings are in `.env` (copied from `.env.example`, where each one is explai
 
 | Group | Settings |
 |---|---|
-| Sites | `<NAME>_HOST`, `<NAME>_PORT`: address and Docker-internal port of each site |
+| Sites | `<NAME>_HOST`, `<NAME>_IP`, `<NAME>_PORT`: host name, address on this machine, Docker-internal port |
 | Domain | `DOMAIN`: parent domain of all hosts, used for certificates |
-| Ports on your machine | `PUBLISH_IP`, `HTTP_PORT`, `HTTPS_PORT` (proxy only) |
+| Ports on your machine | `HTTP_PORT`, `HTTPS_PORT` (proxy only, on every `<NAME>_IP`) |
 | Network | `PROXY_NETWORK`, `PROXY_SUBNET` |
 | TLS | `SSL_CERT`, `SSL_KEY`, `SSL_PROTOCOLS`, `HSTS_MAX_AGE` |
 | Rate limits | `RATE_LIMIT`, `RATE_LIMIT_BURST`, `STRICT_RATE_LIMIT`, `STRICT_RATE_LIMIT_BURST`, `CONN_LIMIT_PER_IP` |
@@ -142,11 +148,15 @@ Example: a `photos` site on port 8743.
 
 | File | What to add |
 |---|---|
-| `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com` and `PHOTOS_PORT=8743` |
+| `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com`, `PHOTOS_IP=127.255.255.252`, `PHOTOS_PORT=8743` |
 | `compose.yaml`, `proxy` → `environment` | `PHOTOS_HOST: ${PHOTOS_HOST:?}` and `PHOTOS_PORT: ${PHOTOS_PORT:?}` |
+| `compose.yaml`, `proxy` ports | `"${PHOTOS_IP:?}:${HTTP_PORT:?}:80"` and `"${PHOTOS_IP:?}:${HTTPS_PORT:?}:443"` |
 | `compose.yaml`, `services` | the block below, **without** `ports:` |
 | `proxy/templates/conf.d/photos.conf.template` | a copy of `movies.conf.template`; replace `movies` with `photos` and `MOVIES_` with `PHOTOS_` |
-| hosts file | `127.0.0.1 photos.schwiede.com` |
+| hosts file | `127.255.255.252 photos.schwiede.com` |
+
+A site can also share an existing address: set its `_IP` to that address and skip
+the `ports` lines (the same address can't be listed twice).
 
 ```yaml
   photos:                        # placeholder; see below for a real app
@@ -182,7 +192,7 @@ Only `compose.yaml` changes. Replace the site's whole block:
 - The app must listen on `MOVIES_PORT` **on `0.0.0.0`** inside the container. An
   app bound to `127.0.0.1` can't be reached by the proxy (502).
 - If the app's port can't be changed, set `MOVIES_PORT` to the port it uses.
-- No `ports:` entry is needed.
+- The site needs no `ports:` entry of its own.
 - A service from another compose project can join with
   `networks: { proxy: { external: true, name: proxy-net } }`. `depends_on` can't
   point to another project, so start this proxy first.
@@ -198,6 +208,7 @@ and does not stop nginx.
 | What changes | Edit | Then |
 |---|---|---|
 | A site's host name | `<NAME>_HOST` in `.env` | `docker compose up -d`, update the hosts file |
+| A site's address on this machine | `<NAME>_IP` in `.env` | `docker compose up -d`, update the hosts file |
 | A site's port | `<NAME>_PORT` in `.env` | `docker compose up -d` |
 | The domain | `DOMAIN` and every `<NAME>_HOST` in `.env` | `scripts/gen-local-certs.sh --new-ca`, import the new CA, `docker compose up -d`, update the hosts file |
 | A service's name | its block in `compose.yaml`, the variable prefix (`.env`, `compose.yaml`) and its `conf.d` file | `docker compose up -d --remove-orphans`, update the hosts file if the host changed |
@@ -336,12 +347,11 @@ into `certs/`. No renewal at all, but it doesn't work for direct (grey cloud) ac
 ## Testing
 
 ```bash
-scripts/test.sh                 # through the published ports (like a browser)
-TARGET=direct scripts/test.sh   # straight to the proxy container on the Docker network
+scripts/test.sh
 LOAD_REQUESTS=100 scripts/test.sh
 ```
 
-Checks: HTTP routing per site (or the HTTPS redirect once it is enabled), HTTPS
+Checks: each published address on this machine, HTTP routing per site (or the HTTPS redirect once it is enabled), HTTPS
 routing + HTTP/2 per site, refused unknown hosts (HTTP and HTTPS) and bare IPs,
 hidden version and HSTS, the 200/429 split under load, the strict `/login` limit,
 client-IP spoofing protection, and a stopped site (502). TLS is verified against
@@ -352,15 +362,14 @@ so adjust them once real apps are in place.
 
 nginx picks the site by the `Host` header, which a browser takes from the URL.
 curl can send that header itself, so you can test without touching the hosts file:
-connect to `127.0.0.1` and say which site you want (PowerShell: `curl.exe`).
+connect to a site address and say which site you want (PowerShell: `curl.exe`).
 
 ```bash
-curl -i -H "Host: movies.schwiede.com"  http://127.0.0.1/         # 200, "Service: movies"
-curl -i -H "Host: unknown.schwiede.com" http://127.0.0.1/         # "Empty reply": refused
+curl -i -H "Host: movies.schwiede.com"  http://127.255.255.254/   # 200, "Service: movies"
+curl -i -H "Host: unknown.schwiede.com" http://127.255.255.254/   # "Empty reply": refused
 docker compose stop movies
 sleep 12                                                          # nginx caches DNS for 10s
-curl -i -H "Host: movies.schwiede.com" http://127.0.0.1/          # 502, proxy still up
-curl -i -H "Host: daily-digest.schwiede.com" http://127.0.0.1/    # 200, others unaffected
+curl -i -H "Host: movies.schwiede.com"  http://127.255.255.254/   # 502, proxy still up
 docker compose start movies
 ```
 
@@ -368,11 +377,13 @@ Validate the config alone: `docker compose run --rm --no-deps proxy nginx -t`
 
 ## Troubleshooting
 
-- **Port 80/443 already in use** (another web server, IIS, a dev tool): stop the
-  other program, change `HTTP_PORT` in `.env`, or use `TARGET=direct` for tests.
-  Note: a program bound to `127.0.0.1:80` wins over Docker for requests to
-  `127.0.0.1`. Use `127.0.0.2` in the hosts file then (Windows routes all of
-  `127.0.0.0/8` to loopback).
+- **Other programs on port 80/443:** on Windows, a program on `127.0.0.1` or
+  `0.0.0.0` can run next to the proxy; requests to the site addresses still reach
+  nginx (checked with the proxy started first). If the proxy fails to start with
+  "port is already allocated", find the program holding that site address.
+- **Site addresses:** `127.255.255.255` can't be used (broadcast address). macOS
+  needs an alias for each extra loopback address
+  (`sudo ifconfig lo0 alias <address>`).
 - **All local clients share one IP**: on Docker Desktop (Windows/macOS) published
   ports show the Docker gateway (e.g. `172.30.0.1`) as client IP. On a Linux
   server the real client IP arrives.
@@ -420,6 +431,8 @@ Rules:
       attackers bypass Cloudflare and its protection)
 - [ ] `HSTS_MAX_AGE=31536000` once HTTPS works reliably
 - [ ] Review rate limits for real traffic; add strict limits for every login/upload path
+- [ ] In `compose.yaml`, replace the per-site loopback `ports` lines with
+      `"80:80"` and `"443:443"`, so the proxy is reachable from outside
 - [ ] Replace the placeholders with the real apps
 - [ ] Every site without its own login has basic auth (or stays internal)
 - [ ] Optional hardening when needed: IP allow/deny lists, geo-blocking,
