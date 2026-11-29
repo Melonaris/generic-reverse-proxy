@@ -12,3 +12,17 @@ works for clients that trust the local CA; only the redirect is switched off.
 - [ ] Uncomment the redirect in `proxy/templates/snippets/https-redirect.conf.template`
 - [ ] Run `scripts/reload.sh`, then `scripts/test.sh` (check 1 now tests the redirect)
 - [ ] Update the README ("Quick start" and the TLS feature line) to say HTTPS is the default
+
+## Migrate daily-digest to Docker
+
+daily-digest is deactivated in `compose.yaml` (`profiles: [disabled]`) until then,
+so `daily-digest.schwiede.com` returns 502.
+
+- [ ] Do the app migrations needed to run it in a container
+- [ ] Add a Dockerfile to the app
+- [ ] Make it listen on `0.0.0.0` and the port `DAILY_DIGEST_PORT`
+- [ ] Keep its data in a volume and its secrets in an ignored env file, not in the image
+- [ ] Run its scheduled job in Docker as well
+- [ ] Replace the placeholder block in `compose.yaml` (README, "Replace a placeholder with your app")
+      and delete the `profiles` line
+- [ ] Disable the Windows scheduled tasks "DailyDigest Server" and "DailyDigest Run"

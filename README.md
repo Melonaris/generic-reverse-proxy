@@ -13,7 +13,7 @@ Features:
 - **Basic protection:** unknown hosts are refused, slow clients time out, uploads are size-limited, and the nginx version is hidden.
 - **Configuration:** every address, port and limit is set in one file (`.env`), which Compose and the nginx templates read. The hosts file is the exception.
 - **Local and production:** a trusted local CA for warning-free local HTTPS, and Let's Encrypt wildcard certificates for production.
-- **Sites:** `movies` and `daily-digest`, currently placeholders that show which service answered, plus a test script.
+- **Sites:** `movies` and `daily-digest`, currently placeholders that show which service answered, plus a test script. `daily-digest` is deactivated until it is migrated ([TODO.md](TODO.md)).
 
 ## Requirements
 
@@ -30,7 +30,7 @@ Features:
 ```bash
 cp .env.example .env                 # all settings live here
 scripts/gen-local-certs.sh           # local CA + *.schwiede.com certificate
-docker compose up -d --build         # proxy + movies + daily-digest
+docker compose up -d --build         # proxy + every active site
 scripts/test.sh                      # end-to-end checks (takes a few minutes)
 ```
 
@@ -40,7 +40,7 @@ at start.
 Then, to use it in a browser:
 1. **Add hosts entries**: `scripts/hosts-entries.sh` prints the lines; paste them
    into `C:\Windows\System32\drivers\etc\hosts` (as admin) or `/etc/hosts`.
-2. Open <http://movies.schwiede.com> and <http://daily-digest.schwiede.com>.
+2. Open <http://movies.schwiede.com>.
 
 While those hosts entries exist, this computer reaches your local setup instead
 of any real site with these names.
