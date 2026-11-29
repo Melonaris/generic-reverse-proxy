@@ -1,6 +1,11 @@
 # All settings come from .env (copy .env.example to .env first).
 name: reverse-proxy
 
+# One folder per app under apps/, each with its own compose file and env files.
+# Remove a line (and run "docker compose up -d --remove-orphans") to drop an app.
+include:
+  - apps/pmdb/compose.yaml
+
 # Shared settings for the placeholder sites: plain nginx, internal only.
 x-placeholder: &placeholder
   image: nginx:${NGINX_VERSION:?set NGINX_VERSION in .env}-alpine
@@ -98,14 +103,7 @@ services:
 
   # --- Sites --------------------------------------------------------------------
   # Placeholders for now. To use a real app, replace its block as shown in the
-  # README ("Replace a placeholder with your app").
-  movies:
-    <<: *placeholder
-    environment:
-      NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
-      SERVICE_NAME: movies
-      PORT: ${MOVIES_PORT:?}
-
+  # README ("Add a service").
   daily-digest:
     <<: *placeholder
     # Deactivated until the app is migrated to Docker: a service with a profile

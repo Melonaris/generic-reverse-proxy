@@ -1,0 +1,54 @@
+# pmdb: web app and database. Included by the main compose.yaml, so
+# "docker compose up -d" in the project folder starts it together with the proxy.
+# Settings: apps/pmdb/.env (compose) and apps/pmdb/app.env (app secrets).
+# The image is built in the pmdb source project, never here.
+
+services:
+  pmdb-db:
+    image: postgres:17
+    container_name: pmdb-db        # pmdb's backup.sh and restore.sh expect this name
+    restart: unless-stopped
+    environment:
+      # Only used when the volume is empty. To change the password of an existing
+      # database, see "pmdb" in the README.
+      POSTGRES_DB: ${POSTGRES_DB:?set it in apps/pmdb/.env}
+      POSTGRES_USER: ${POSTGRES_USER:?set it in apps/pmdb/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in apps/pmdb/.env}
+    volumes:
+      - pmdb-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [pmdb]               # private: the proxy cannot reach the database
+
+  pmdb-app:
+    image: pmdb-app:${PMDB_VERSION:?set it in apps/pmdb/.env}
+    pull_policy: never             # local image; remove once it comes from a registry
+    container_name: pmdb-app
+    restart: unless-stopped
+    depends_on:
+      pmdb-db:
+        condition: service_healthy
+      proxy:
+        condition: service_healthy
+    env_file:
+      - path: app.env
+        format: raw                # keeps the $ characters in the password hashes
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://pmdb-db:5432/${POSTGRES_DB}
+      SERVER_PORT: ${MOVIES_PORT:?set it in the main .env}
+      TZ: ${TZ:-UTC}
+    networks:
+      pmdb:
+      proxy:
+        aliases: [movies]          # the name nginx forwards to (movies.conf.template)
+
+networks:
+  pmdb:
+
+volumes:
+  pmdb-pgdata:
+    external: true                 # existing data; compose never creates or removes it
+    name: pmdb-pgdata

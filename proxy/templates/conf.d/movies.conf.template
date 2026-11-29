@@ -1,6 +1,6 @@
-# movies
+# movies (the pmdb app, apps/pmdb/)
 #   public:  ${MOVIES_HOST}
-#   backend: container "movies", port ${MOVIES_PORT} (Docker network only)
+#   backend: network name "movies", port ${MOVIES_PORT} (Docker network only)
 #   Both values are set in .env.
 server {
     listen 80;
@@ -19,8 +19,9 @@ server {
         proxy_pass http://$backend;
     }
 
-    # Brute-force protection: much lower rate for login and auth endpoints.
-    location ~ ^/(login|api/auth) {
+    # Brute-force protection: much lower rate for the login. Only the login:
+    # pmdb also calls /api/auth/session while browsing.
+    location = /api/auth/login {
         include /etc/nginx/snippets/strict-limits.conf;
         include /etc/nginx/snippets/proxy.conf;
         proxy_pass http://$backend;

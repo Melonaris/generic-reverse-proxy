@@ -9,8 +9,9 @@
 # For the trusted-proxy check, run the proxy in test mode first:
 #   REAL_IP_MODE=test docker compose up -d proxy    (back: docker compose up -d proxy)
 #
-# Sites are read from .env (<NAME>_HOST). The content checks expect the
-# placeholder pages; adjust them once real apps replace the placeholders.
+# Sites are read from .env (<NAME>_HOST). Placeholder sites get content, client IP
+# and stop/start checks. Real apps are only expected to answer, are never stopped,
+# and receive no passwords.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1
@@ -22,14 +23,27 @@ TRUSTED_IP=$(env_get REAL_IP_TEST_TRUSTED)
 CURL_IMAGE=curlimages/curl:8.17.0
 LOAD_REQUESTS=${LOAD_REQUESTS:-60}
 
-# Compose service name from the variable prefix: DAILY_DIGEST -> daily-digest
+# A site is active if a service or a network alias has its name (the variable
+# prefix in lower case: DAILY_DIGEST -> daily-digest). Services with a profile
+# are switched off and don't appear.
+ACTIVE=$( { docker compose config --services
+            docker compose config | awk '/aliases:[[:space:]]*$/{f=1;next} f&&/^[[:space:]]*- /{sub(/^[[:space:]]*- /,"");print;next} {f=0}'
+          } | tr -d '\r')
 SERVICES=$(sed -nE 's/^([A-Z0-9_]+)_HOST=.*/\1/p' .env | tr 'A-Z_' 'a-z-')
-# Skip sites that are switched off in compose.yaml (they have a profile).
-ACTIVE=$(docker compose config --services)
-SERVICES=$(for s in $SERVICES; do grep -qE "^$s[[:space:]]*$" <<<"$ACTIVE" && echo "$s"; done)
+SERVICES=$(for s in $SERVICES; do grep -qx "$s" <<<"$ACTIVE" && echo "$s"; done)
+[ -n "$SERVICES" ] || { echo "No active site found." >&2; exit 1; }
 host_of() { env_get "$(tr 'a-z-' 'A-Z_' <<<"$1")_HOST"; }
-read -r FIRST SECOND _ <<<"$(echo $SERVICES)"   # used by the single-site checks
-FIRST_HOST=$(host_of "$FIRST"); SECOND_HOST=${SECOND:+$(host_of "$SECOND")}
+
+PLACEHOLDERS=$(for s in $SERVICES; do
+  docker compose config "$s" 2>/dev/null | grep -q 'SERVICE_NAME:' && echo "$s"; done)
+is_placeholder() { grep -qx "$1" <<<"$PLACEHOLDERS"; }
+# What a site's answer should start with: "Service: <name>" or, for real apps, "app".
+want() { if is_placeholder "$1"; then echo "Service: $1"; else echo "app"; fi; }
+seen() { local m; m=$(grep -m1 '^Service:' <<<"$1"); echo "${m:-app}, $(tail -1 <<<"$1")"; }
+
+FIRST=$(head -1 <<<"$SERVICES"); FIRST_HOST=$(host_of "$FIRST")
+ECHO_SITE=$(head -1 <<<"$PLACEHOLDERS")   # placeholder used for header and stop checks
+OTHER=$(grep -vx "${ECHO_SITE:-}" <<<"$SERVICES" | head -1)
 
 PROXY_ID=$(docker compose ps -q proxy)
 ADDR=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" "$PROXY_ID")
@@ -52,7 +66,7 @@ repeat() { # repeat <n> <url>  ->  "-o /dev/null <url>" n times (one -o per URL)
   local i; for ((i = 0; i < $1; i++)); do printf -- '-o\n/dev/null\n%s\n' "$2"; done
 }
 
-echo "Testing proxy $ADDR, sites: $(echo $SERVICES)"
+echo "Testing proxy $ADDR, sites: $(echo $SERVICES) (placeholders: $(echo ${PLACEHOLDERS:-none}))"
 
 echo "== 0. Published addresses on this machine"
 HTTP_PORT=$(env_get HTTP_PORT); HTTPS_PORT=$(env_get HTTPS_PORT)
@@ -62,14 +76,12 @@ for s in $SERVICES; do
   check "http://$h via $ip:$HTTP_PORT" "$got" "^(200|301)$"
   body=$(curl -s -m 5 --cacert certs/local-ca.crt --ssl-no-revoke -w '\n%{http_code}' \
            --resolve "$h:$HTTPS_PORT:$ip" "https://$h:$HTTPS_PORT/")
-  got="$(grep -m1 '^Service:' <<<"$body"), $(tail -1 <<<"$body")"
-  check "https://$h via $ip:$HTTPS_PORT" "$got" "^Service: $s, 200$"
+  check "https://$h via $ip:$HTTPS_PORT" "$(seen "$body")" "^$(want "$s"), 200$"
 done
 bound=$(docker inspect -f '{{range $p, $l := .HostConfig.PortBindings}}{{range $l}}{{.HostIp}} {{end}}{{end}}' "$PROXY_ID" \
           | tr ' ' '\n' | sort -u | tr '\n' ' ')
 open_wide=no; grep -qwE '127\.0\.0\.1|0\.0\.0\.0' <<<"$bound" && open_wide=yes
 check "127.0.0.1 and 0.0.0.0 not used (bound: ${bound% })" "$open_wide" "^no$"
-
 
 # The redirect counts as on when the snippet has an uncommented "return 301".
 if grep -qE '^[[:space:]]*return 301' proxy/templates/snippets/https-redirect.conf.template; then
@@ -84,8 +96,7 @@ else
   for s in $SERVICES; do
     h=$(host_of "$s")
     body=$(c -w '\n%{http_code}' "$(url http "$h" /)")
-    got="$(grep -m1 '^Service:' <<<"$body"), $(tail -1 <<<"$body")"
-    check "http://$h/" "$got" "^Service: $s, 200$"
+    check "http://$h/" "$(seen "$body")" "^$(want "$s"), 200$"
   done
 fi
 
@@ -93,8 +104,7 @@ echo "== 2. Host-based routing over HTTPS"
 for s in $SERVICES; do
   h=$(host_of "$s")
   body=$(c -w '\n%{http_code} HTTP/%{http_version}' "$(url https "$h" /)")
-  got="$(grep -m1 '^Service:' <<<"$body"), $(tail -1 <<<"$body")"
-  check "https://$h/" "$got" "^Service: $s, 200 HTTP/2$"
+  check "https://$h/" "$(seen "$body")" "^$(want "$s"), 200 HTTP/2$"
 done
 
 echo "== 3. Unknown hosts are refused"
@@ -119,42 +129,55 @@ echo "        status split: ${split%, }"
 check "some requests allowed" "$split" "x 200"
 check "excess requests get 429" "$split" "x 429"
 
-echo "== 6. Strict limit on /login ($FIRST)"
+# The strict path: the first exact "location = ..." in the site's config, else /login.
+login_path=$(sed -nE 's/^[[:space:]]*location = ([^ ]+) .*/\1/p' "proxy/templates/conf.d/$FIRST.conf.template" | head -1)
+login_path=${login_path:-/login}
+echo "== 6. Strict limit on $login_path ($FIRST), plain GET requests"
 sleep 2
-mapfile -t args < <(repeat 8 "$(url https "$FIRST_HOST" /login)")
+mapfile -t args < <(repeat 8 "$(url https "$FIRST_HOST" "$login_path")")
 codes=$(c -w '%{http_code} ' "${args[@]}")
-check "8 quick requests: first ones allowed, then 429" "$codes" "^200 (200 )*429 (429 )*$"
+check "8 quick requests: first one allowed, later ones 429" "$codes" "^(200|401|404|405) .*429"
 
 echo "== 7. Client IP detection (spoofed CF-Connecting-IP header)"
-sleep 3
-mode=$(docker compose exec -T proxy printenv REAL_IP_MODE 2>/dev/null | tr -d '\r')
-echo "        proxy runs with REAL_IP_MODE=$mode"
-got=$(c -H 'CF-Connecting-IP: 203.0.113.7' "$(url https "$FIRST_HOST" /)" | awk '/X-Real-IP/ {print $2}')
-check "untrusted client cannot fake its IP (backend sees real peer)" "$got" "^[0-9.]+$"
-[ "$got" = "203.0.113.7" ] && { echo "  FAIL  spoofed header was trusted"; fail=$((fail+1)); }
-if [ "$mode" = test ]; then
-  got=$(docker run --rm --network "$NETWORK" --ip "$TRUSTED_IP" -v "$PWD/certs/local-ca.crt:/ca.crt:ro" \
-        "$CURL_IMAGE" -s --cacert /ca.crt --connect-to "$FIRST_HOST:443:proxy:443" \
-        -H 'CF-Connecting-IP: 203.0.113.7' "https://$FIRST_HOST/" | awk '/X-Real-IP/ {print $2}')
-  check "trusted 'Cloudflare' at $TRUSTED_IP passes the real client IP" "$got" "^203\.0\.113\.7$"
+if [ -z "$ECHO_SITE" ]; then
+  echo "  SKIP  needs a placeholder site that shows the headers it receives"
 else
-  echo "  SKIP  trusted-proxy check (needs REAL_IP_MODE=test, see header of this script)"
+  sleep 3
+  eh=$(host_of "$ECHO_SITE")
+  mode=$(docker compose exec -T proxy printenv REAL_IP_MODE 2>/dev/null | tr -d '\r')
+  echo "        proxy runs with REAL_IP_MODE=$mode"
+  got=$(c -H 'CF-Connecting-IP: 203.0.113.7' "$(url https "$eh" /)" | awk '/X-Real-IP/ {print $2}')
+  check "untrusted client cannot fake its IP (backend sees real peer)" "$got" "^[0-9.]+$"
+  [ "$got" = "203.0.113.7" ] && { echo "  FAIL  spoofed header was trusted"; fail=$((fail+1)); }
+  if [ "$mode" = test ]; then
+    got=$(docker run --rm --network "$NETWORK" --ip "$TRUSTED_IP" -v "$PWD/certs/local-ca.crt:/ca.crt:ro" \
+          "$CURL_IMAGE" -s --cacert /ca.crt --connect-to "$eh:443:proxy:443" \
+          -H 'CF-Connecting-IP: 203.0.113.7' "https://$eh/" | awk '/X-Real-IP/ {print $2}')
+    check "trusted 'Cloudflare' at $TRUSTED_IP passes the real client IP" "$got" "^203\.0\.113\.7$"
+  else
+    echo "  SKIP  trusted-proxy check (needs REAL_IP_MODE=test, see header of this script)"
+  fi
 fi
 
 echo "== 8. A stopped service gives 502; the proxy and other services stay up"
-trap 'docker compose start "$FIRST" >/dev/null 2>&1' EXIT   # restart it even if interrupted
-docker compose stop "$FIRST" >/dev/null 2>&1
-sleep 12   # nginx caches DNS answers for 10s
-check "stopped $FIRST" "$(status "$(url https "$FIRST_HOST" /)")" "^502$"
-if [ -n "$SECOND" ]; then
-  check "$SECOND still answers" "$(status "$(url https "$SECOND_HOST" /)")" "^200$"
+if [ -z "$ECHO_SITE" ]; then
+  echo "  SKIP  no placeholder site; real apps are not stopped by this test"
 else
-  echo "  SKIP  other sites still answer (only one site is active)"
+  eh=$(host_of "$ECHO_SITE")
+  trap 'docker compose start "$ECHO_SITE" >/dev/null 2>&1' EXIT   # restart even if interrupted
+  docker compose stop "$ECHO_SITE" >/dev/null 2>&1
+  sleep 12   # nginx caches DNS answers for 10s
+  check "stopped $ECHO_SITE" "$(status "$(url https "$eh" /)")" "^502$"
+  if [ -n "$OTHER" ]; then
+    check "$OTHER still answers" "$(status "$(url https "$(host_of "$OTHER")" /)")" "^200$"
+  else
+    echo "  SKIP  other sites still answer (only one site is active)"
+  fi
+  docker compose start "$ECHO_SITE" >/dev/null 2>&1
+  sleep 12
+  check "$ECHO_SITE is back, without restarting the proxy" "$(status "$(url https "$eh" /)")" "^200$"
+  trap - EXIT
 fi
-docker compose start "$FIRST" >/dev/null 2>&1
-sleep 12
-check "$FIRST is back, without restarting the proxy" "$(status "$(url https "$FIRST_HOST" /)")" "^200$"
-trap - EXIT
 
 echo
 echo "Result: $pass passed, $fail failed"
