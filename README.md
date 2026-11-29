@@ -36,7 +36,6 @@ Features:
 ```bash
 cp .env.example .env                 # host names, addresses, ports, limits
 cp apps/pmdb/.env.example apps/pmdb/.env           # fill in, see "pmdb"
-cp apps/pmdb/app.env.example apps/pmdb/app.env     # fill in, see "pmdb"
 scripts/gen-local-certs.sh           # local CA + *.schwiede.com certificate
 docker compose up -d --build         # proxy, pmdb app and database
 scripts/test.sh                      # end-to-end checks (takes a few minutes)
@@ -88,7 +87,7 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 .
 ├── compose.yaml                  proxy, placeholders, certbot, network, app includes
 ├── apps/
-│   └── pmdb/                     compose.yaml, .env.example, app.env.example
+│   └── pmdb/                     compose.yaml, .env.example
 ├── TODO.md                       open tasks (local HTTPS)
 ├── .env.example                  every setting, documented; copy to .env (git-ignored)
 ├── proxy/
@@ -129,6 +128,7 @@ All settings are in `.env` (copied from `.env.example`, where each one is explai
 |---|---|
 | Sites | `<NAME>_HOST`, `<NAME>_IP`, `<NAME>_PORT`: host name, address on this machine, Docker-internal port |
 | Domain | `DOMAIN`: parent domain of all hosts, used for certificates |
+| Time zone | `TZ` (`Europe/Zurich`), used by every container including the apps |
 | Ports on your machine | `HTTP_PORT`, `HTTPS_PORT` (proxy only, on every `<NAME>_IP`) |
 | Network | `PROXY_NETWORK`, `PROXY_SUBNET` |
 | TLS | `SSL_CERT`, `SSL_KEY`, `SSL_PROTOCOLS`, `HSTS_MAX_AGE` |
@@ -176,8 +176,7 @@ creates or deletes it. On a new machine create it once with
 
 | File (git-ignored) | Contents |
 |---|---|
-| `apps/pmdb/.env` | `PMDB_VERSION`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `TZ` |
-| `apps/pmdb/app.env` | the same `POSTGRES_*` values, password hashes, ranking secret, TMDB key |
+| `apps/pmdb/.env` | all pmdb settings: `PMDB_VERSION`, `POSTGRES_*`, password hashes (in single quotes), ranking secret, TMDB key |
 
 **Don't run the source project's own `docker compose up` for `db` or `app`:** it
 uses the same container names and the same data volume.
@@ -204,7 +203,7 @@ Postgres reads them only for an empty volume.
 docker exec -it pmdb-db sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB'
 ```
 Type `\password`, enter the new one twice, then `\q`. Put the same value into
-`apps/pmdb/.env` **and** `apps/pmdb/app.env` (letters and digits only), then run
+`apps/pmdb/.env` (letters and digits only), then run
 `docker compose up -d`. If you also run pmdb from source, update its `.env` files.
 
 ## Add a service
