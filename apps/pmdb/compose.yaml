@@ -1,7 +1,7 @@
 # pmdb: web app and database. Included by the main compose.yaml, so
 # "docker compose up -d" in the project folder starts it together with the proxy.
 # Settings: apps/pmdb/.env (used by compose and handed to the app).
-# The image is built in the pmdb source project, never here.
+# The image is built and published by the pmdb source project (scripts/release.sh), pulled from ghcr.io here.
 
 services:
   pmdb-db:
@@ -27,8 +27,7 @@ services:
     networks: [pmdb]               # private: the proxy cannot reach the database
 
   pmdb-app:
-    image: pmdb-app:${PMDB_VERSION:?set it in apps/pmdb/.env}
-    pull_policy: never             # local image; remove once it comes from a registry
+    image: ghcr.io/melonaris/pmdb-app:${PMDB_VERSION:?set it in apps/pmdb/.env}  # from the registry (private: docker login ghcr.io)
     container_name: pmdb-app
     restart: unless-stopped
     depends_on:
