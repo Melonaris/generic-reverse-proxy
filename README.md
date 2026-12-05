@@ -248,17 +248,44 @@ database in memory.
 
 | File (git-ignored) | Contents |
 |---|---|
-| `apps/budget/.env` | all budget settings, handed to the backend: `APP_VERSION`, `POSTGRES_*`, `APP_ADMIN_USERNAME` / `APP_ADMIN_PASSWORD` (first login only) |
+| `apps/budget/.env` | all budget settings, handed to the backend: `APP_VERSION`, `POSTGRES_*`, `APP_PASSWORD_HASH` (in single quotes) |
 
 **New version**
 1. Release it in the budget source folder (from a clean `develop`, Git Bash):
-   `sh scripts/release.sh all 1.1.0`. It tags, builds and pushes both images.
+   `sh scripts/release.sh all 2.1.0`. It tags, builds and pushes both images.
 2. Back up (below).
-3. Set `APP_VERSION=1.1.0` in `apps/budget/.env`, then `docker compose up -d`
-   here. The footer shows `v1.1.0`.
+3. Set `APP_VERSION=2.1.0` in `apps/budget/.env`, then `docker compose up -d`
+   here. The footer shows `v2.1.0`.
 
 The backend may migrate the database on start. Going back means setting the older
 number and `docker compose up -d`; after a migration, restore the backup too.
+
+**Login** (from 2.0.0): one password, no user name. The setting is its bcrypt
+hash; create the line for `apps/budget/.env` with (it asks for the password
+twice, at least 12 characters):
+
+```powershell
+docker run --rm -it ghcr.io/melonaris/budget-planner-backend:2.0.0 hash-password
+```
+
+Keep the single quotes it prints: the hash contains `$` characters. The frontend
+accepts the client's address only from `PROXY_SUBNET` (`TRUSTED_PROXY` in
+`apps/budget/compose.yaml`), so the app's login limit counts per visitor.
+
+**Upgrade from 1.x**
+1. The database must hold exactly one user, or 2.0.0 does not start:
+   ```powershell
+   docker exec budget-db psql -U budget -d budget -c "select id, username from app_user"
+   ```
+2. Back up (below).
+3. In `apps/budget/.env`: add `APP_PASSWORD_HASH`, remove `APP_ADMIN_USERNAME`
+   and `APP_ADMIN_PASSWORD`, set `APP_VERSION=2.0.0`.
+4. `docker compose up -d`. The data stays; you log in again.
+
+**Back to 1.x:** set the old `APP_VERSION`, add
+`SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"` to `budget-backend` →
+`environment` in `apps/budget/compose.yaml`, then `docker compose up -d`. The
+old user name and password work again; no restore is needed.
 
 **Backup and restore** (Git Bash, in the budget source folder)
 ```bash
@@ -290,8 +317,8 @@ of the former stack in the budget source folder is not taken over.
    ```
 2. **Settings** in this folder:
    - `apps/budget/.env` (from `.env.example`): `APP_VERSION`, `POSTGRES_*` with a
-     password of your choice, and `APP_ADMIN_USERNAME` / `APP_ADMIN_PASSWORD`
-     (at least 12 characters) for your login.
+     password of your choice, and `APP_PASSWORD_HASH` for your login (see
+     "Login" above).
    - `.env`: `BUDGET_HOST=budget.schwiede.com`.
    - hosts file: `127.255.255.254 budget.schwiede.com` (`INGRESS_IP`).
    - `docker login ghcr.io`, if not done yet. The existing local certificate
@@ -299,8 +326,8 @@ of the former stack in the budget source folder is not taken over.
 3. **Create the data volume and start:** `docker volume create budget-pgdata`,
    then `docker compose up -d`. The proxy is recreated, so the other sites
    are away for a few seconds.
-4. **Check** <https://budget.schwiede.com>: log in with the user of step 2; the
-   footer shows the version.
+4. **Check** <https://budget.schwiede.com>: log in with the password of step 2;
+   the footer shows the version.
 
 ## Add a service
 
