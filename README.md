@@ -183,11 +183,12 @@ line and run `docker compose up -d --remove-orphans`.
 ## Password hashes
 
 The apps' login passwords go into their `.env` files as bcrypt hashes. Make them
-with `hash-passwords.py` from the `release-tools` repository (several at once,
-duplicates refused); its README has the details:
+with `hash-passwords.py` from my `tools` repository (several at once, duplicates
+refused); its README has the details. With the tools installed here
+(`sh ~/dev/git/tools/install.sh`, once per clone), from this folder:
 
 ```bash
-python ~/dev/git/release-tools/hash-passwords.py
+python .tools/hash-passwords.py
 ```
 
 Paste each hash **with the single quotes** it is printed in (the hash contains `$`).
