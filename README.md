@@ -252,10 +252,10 @@ database in memory.
 
 **New version**
 1. Release it in the budget source folder (from a clean `develop`, Git Bash):
-   `sh scripts/release.sh all 2.1.0`. It tags, builds and pushes both images.
+   `sh scripts/release.sh all 3.1.0`. It tags, builds and pushes both images.
 2. Back up (below).
-3. Set `APP_VERSION=2.1.0` in `apps/budget/.env`, then `docker compose up -d`
-   here. The footer shows `v2.1.0`.
+3. Set `APP_VERSION=3.1.0` in `apps/budget/.env`, then `docker compose up -d`
+   here. The footer shows `v3.1.0`.
 
 The backend may migrate the database on start. Going back means setting the older
 number and `docker compose up -d`; after a migration, restore the backup too.
@@ -265,27 +265,32 @@ hash; create the line for `apps/budget/.env` with (it asks for the password
 twice, at least 12 characters):
 
 ```powershell
-docker run --rm -it ghcr.io/melonaris/budget-planner-backend:2.0.0 hash-password
+docker run --rm -it ghcr.io/melonaris/budget-planner-backend:3.0.0 hash-password
 ```
 
 Keep the single quotes it prints: the hash contains `$` characters. The frontend
 accepts the client's address only from `PROXY_SUBNET` (`TRUSTED_PROXY` in
 `apps/budget/compose.yaml`), so the app's login limit counts per visitor.
 
-**Upgrade from 1.x**
-1. The database must hold exactly one user, or 2.0.0 does not start:
+**Upgrade to 3.0.0** (from 1.x or 2.0.0). 3.0.0 removes the users from the
+database, so **going back needs the backup made just before**.
+1. The database must hold one user at most, or 3.0.0 does not start (it changes
+   nothing then):
    ```powershell
    docker exec budget-db psql -U budget -d budget -c "select id, username from app_user"
    ```
-2. Back up (below).
-3. In `apps/budget/.env`: add `APP_PASSWORD_HASH`, remove `APP_ADMIN_USERNAME`
-   and `APP_ADMIN_PASSWORD`, set `APP_VERSION=2.0.0`.
-4. `docker compose up -d`. The data stays; you log in again.
+2. Back up (below) and keep the file.
+3. In `apps/budget/.env` set `APP_VERSION=3.0.0`. Coming from 1.x, also add
+   `APP_PASSWORD_HASH` and remove `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD`
+   (note their values for a way back).
+4. `docker compose up -d`. The data stays.
 
-**Back to 1.x:** set the old `APP_VERSION`, add
+**Back from 3.0.0:** `docker stop budget-backend`, restore the backup (below,
+without the last line), set the old `APP_VERSION`, then `docker compose up -d`.
+Don't `docker start budget-backend` in between: it would migrate the restored
+database again. What was entered after the upgrade is lost. For 1.x also add
 `SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"` to `budget-backend` →
-`environment` in `apps/budget/compose.yaml`, then `docker compose up -d`. The
-old user name and password work again; no restore is needed.
+`environment` in `apps/budget/compose.yaml`.
 
 **Backup and restore** (Git Bash, in the budget source folder)
 ```bash
