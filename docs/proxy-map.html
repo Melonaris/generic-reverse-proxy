@@ -1,0 +1,547 @@
+<title>Reverse Proxy Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: wide diagram on the left, a step panel on the right; stacks on narrow screens. */
+:root {
+  --bg: #eef1f4;
+  --surface: #ffffff;
+  --ink: #16202b;
+  --muted: #586675;
+  --line: #c4cdd7;
+  --accent: #1d5fc4;
+  --accent-soft: #dce8fa;
+  --packet: #d98200;
+  --ok: #23845a;
+  --bad: #c23b33;
+  --zone-host: #f7f9fb;
+  --zone-docker: #e9eef4;
+  --zone-proxy: #e0eaf7;
+  --zone-pmdb: #e6f0ea;
+  --node: #ffffff;
+  --code-bg: #f3f5f8;
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151c; --surface: #17202a; --ink: #e5ebf1; --muted: #93a2b2; --line: #33414f;
+    --accent: #6ea4f5; --accent-soft: #1d3150; --packet: #f2a531; --ok: #4cc08a; --bad: #f0706a;
+    --zone-host: #141c25; --zone-docker: #18222d; --zone-proxy: #1a2a3d; --zone-pmdb: #1a2c25;
+    --node: #1d2833; --code-bg: #111921; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151c; --surface: #17202a; --ink: #e5ebf1; --muted: #93a2b2; --line: #33414f;
+  --accent: #6ea4f5; --accent-soft: #1d3150; --packet: #f2a531; --ok: #4cc08a; --bad: #f0706a;
+  --zone-host: #141c25; --zone-docker: #18222d; --zone-proxy: #1a2a3d; --zone-pmdb: #1a2c25;
+  --node: #1d2833; --code-bg: #111921; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 48px;
+}
+.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+header h1 { font-family: var(--f-display); font-size: 1.9rem; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+header p { margin: 6px 0 0; color: var(--muted); max-width: 68ch; }
+code, .mono { font-family: var(--f-mono); font-size: 0.86em; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tab {
+  font: 500 0.9rem var(--f-body); color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; cursor: pointer;
+}
+.tab:hover { border-color: var(--accent); }
+.tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.tab:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
+@media (max-width: 1000px) { .main { grid-template-columns: minmax(0, 1fr); } }
+
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; min-width: 0; }
+.diagram svg { display: block; width: 100%; min-width: 760px; height: auto; }
+
+/* SVG parts */
+.zone rect { stroke: var(--line); stroke-width: 1; }
+.zone text { font: 500 11px var(--f-mono); fill: var(--muted); letter-spacing: 0.04em; }
+.z-host rect { fill: var(--zone-host); }
+.z-docker rect { fill: var(--zone-docker); }
+.z-proxy rect { fill: var(--zone-proxy); }
+.z-pmdb rect { fill: var(--zone-pmdb); }
+
+.node { cursor: pointer; transition: opacity .25s; }
+.node rect { fill: var(--node); stroke: var(--line); stroke-width: 1.2; transition: stroke .2s, fill .2s; }
+.node .t { font: 600 13.5px var(--f-body); fill: var(--ink); }
+.node .s { font: 400 10.5px var(--f-mono); fill: var(--muted); }
+.node.disabled rect, .node.temp rect { stroke-dasharray: 5 4; }
+.node.disabled .t { fill: var(--muted); }
+.node.temp rect { stroke: var(--packet); }
+.node:hover rect, .node:focus-visible rect { stroke: var(--accent); }
+.node:focus { outline: none; }
+.node.on rect { stroke: var(--accent); stroke-width: 2.2; fill: var(--accent-soft); }
+.node.sel rect { stroke: var(--ink); stroke-width: 2.2; }
+svg.dimming .node:not(.on) { opacity: 0.38; }
+
+.edge { fill: none; stroke: var(--line); stroke-width: 1.6; transition: stroke .2s, opacity .25s; }
+.edge.disabled { stroke-dasharray: 5 4; }
+.edge.temp { stroke-dasharray: 5 4; }
+.edge.on { stroke: var(--accent); stroke-width: 2.4; }
+.edge.on.blocked { stroke: var(--bad); stroke-dasharray: 6 5; }
+svg.dimming .edge:not(.on) { opacity: 0.3; }
+.arrowhead { fill: var(--line); }
+.arrowhead-on { fill: var(--accent); }
+.packet { fill: var(--packet); stroke: var(--surface); stroke-width: 2; }
+.packet.bad { fill: var(--bad); }
+.xmark { stroke: var(--bad); stroke-width: 3; stroke-linecap: round; }
+
+/* Panel */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.eyebrow { font: 500 11px var(--f-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.panel h2 { font-family: var(--f-display); font-size: 1.25rem; margin: 0; line-height: 1.25; text-wrap: balance; }
+.panel p { margin: 0; }
+.chip { font: 500 11px var(--f-mono); padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.chip.ok { color: var(--ok); } .chip.bad { color: var(--bad); } .chip.info { color: var(--accent); }
+.codebox { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.codebox .file { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 400 11px var(--f-mono); color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.codebox pre { margin: 0; padding: 10px 12px; overflow-x: auto; font: 400 12.5px/1.5 var(--f-mono); color: var(--ink); white-space: pre; }
+.copy { font: 500 11px var(--f-body); background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 5px; padding: 2px 8px; cursor: pointer; }
+.controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn { font: 500 0.9rem var(--f-body); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 7px 14px; cursor: pointer; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.dots { display: flex; gap: 5px; margin-left: auto; }
+.dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--muted); background: none; padding: 0; cursor: pointer; }
+.dot.cur { background: var(--accent); border-color: var(--accent); }
+.facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 0.9rem; }
+.facts dt { color: var(--muted); font-size: 0.82rem; }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.hint { font-size: 0.82rem; color: var(--muted); }
+.link { background: none; border: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 26px; height: 0; border-top: 2px solid var(--accent); display: inline-block; }
+.sw.dis { border-top: 2px dashed var(--line); }
+.sw.tmp { border-top: 2px dashed var(--packet); }
+.sw.blk { border-top: 2px dashed var(--bad); }
+
+/* Tables below */
+.lower { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+.card h3 { font-family: var(--f-display); font-size: 1.05rem; margin: 0 0 10px; }
+.tbl { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th { text-align: left; font: 500 11px var(--f-mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+td .mono { white-space: nowrap; }
+.status-off { color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Reverse Proxy Map</h1>
+    <p>How a request for <code>movies.schwiede.com</code> travels from your browser through the nginx proxy to pmdb and its database on this PC. Pick a scenario, step through it, or click any box for its settings.</p>
+  </header>
+
+  <div class="tabs" role="tablist" id="tabs"></div>
+
+  <div class="main">
+    <div class="diagram" id="diagram">
+      <svg id="svg" viewBox="0 0 1000 640" role="img" aria-label="Diagram of the Windows PC, Docker networks, proxy, pmdb app and database"></svg>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+
+  <div class="legend">
+    <span><i class="sw"></i>path in this step</span>
+    <span><i class="sw dis"></i>disabled or production only</span>
+    <span><i class="sw tmp"></i>temporary, only while you need it</span>
+    <span><i class="sw blk"></i>blocked</span>
+  </div>
+
+  <div class="lower">
+    <section class="card">
+      <h3>Site addresses</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Site</th><th>Address on this PC</th><th>Inside Docker</th><th>Served by</th></tr></thead>
+          <tbody>
+            <tr><td>movies.schwiede.com</td><td><span class="mono">127.255.255.254 :80 :443</span></td><td><span class="mono">movies:8741</span></td><td>proxy → pmdb-app</td></tr>
+            <tr><td>daily-digest.schwiede.com</td><td><span class="mono">127.255.255.253 :80 :443</span></td><td class="status-off"><span class="mono">daily-digest:8742</span> (disabled)</td><td>Windows app directly</td></tr>
+            <tr><td>pmdb database</td><td class="status-off">none</td><td><span class="mono">pmdb-db:5432</span></td><td>pmdb-app only</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="card">
+      <h3>Docker networks</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Network</th><th>Subnet</th><th>Members</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono">proxy-net</span></td><td><span class="mono">172.30.0.0/24</span></td><td>proxy, pmdb-app (alias movies)</td><td>proxy reaches the sites</td></tr>
+            <tr><td><span class="mono">reverse-proxy_pmdb</span></td><td>automatic</td><td>pmdb-app, pmdb-db</td><td>private: app talks to its database</td></tr>
+            <tr><td><span class="mono">reverse-proxy_default</span></td><td>automatic</td><td>certbot (prod only)</td><td>outbound internet for certificates</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const NS = "http://www.w3.org/2000/svg";
+
+  const zones = [
+    { cls: "z-host", x: 10, y: 8, w: 980, h: 624, label: "WINDOWS PC", lx: 24, ly: 30 },
+    { cls: "z-docker", x: 300, y: 36, w: 676, h: 580, label: "DOCKER DESKTOP · project reverse-proxy", lx: 314, ly: 56 },
+    { cls: "z-proxy", x: 500, y: 66, w: 460, h: 274, label: "proxy-net · 172.30.0.0/24", lx: 512, ly: 84 },
+    { cls: "z-pmdb", x: 500, y: 340, w: 460, h: 262, label: "reverse-proxy_pmdb · private", lx: 512, ly: 590 },
+  ];
+
+  const nodes = {
+    browser: { x: 40, y: 60, w: 200, h: 70, t: "Browser", s: ["https://movies.schwiede.com"],
+      info: { what: "Your browser on Windows.", facts: [["Resolves names", "hosts file first, then DNS"], ["Trusts", "local CA from certs/local-ca.crt"]],
+        note: "Because the local CA is trusted, HTTPS works without warnings for any *.schwiede.com name." } },
+    hosts: { x: 40, y: 170, w: 200, h: 70, t: "hosts file", s: ["127.255.255.254 movies…", "127.255.255.253 daily-digest…"],
+      info: { what: "Windows' own name table, read before any DNS server.", facts: [["File", "C:\\Windows\\System32\\drivers\\etc\\hosts"], ["Generated?", "No. scripts/hosts-entries.sh prints the lines from .env"]],
+        note: "Each site gets its own loopback address so 127.0.0.1 stays free for other work." } },
+    ca: { x: 40, y: 280, w: 200, h: 70, t: "Local CA (trusted)", s: ["certs/local-ca.crt", "only valid for schwiede.com"],
+      info: { what: "A certificate authority you created and imported into Windows.", facts: [["Made by", "scripts/gen-local-certs.sh"], ["Signs", "*.schwiede.com, valid 397 days"], ["Limit", "name constraint: schwiede.com and subdomains"]],
+        note: "Even if its key leaked, it could not fake certificates for other websites." } },
+    dbeaver: { x: 40, y: 390, w: 200, h: 70, t: "DBeaver", s: ["localhost:15432", "only with the tunnel"], cls: "temp",
+      info: { what: "Your database tool. It has no route to the database by default.", facts: [["Connects to", "localhost:15432 while the tunnel runs"], ["Login", "POSTGRES_USER / POSTGRES_PASSWORD in apps/pmdb/.env"]],
+        note: "See the “Open the database” scenario." } },
+    ddwin: { x: 40, y: 500, w: 200, h: 70, t: "daily-digest (Windows)", s: ["127.255.255.253 :80 :443", "scheduled task"],
+      info: { what: "daily-digest still runs directly on Windows, outside Docker.", facts: [["Task", "DailyDigest Server"], ["Binds", "[server] bind = 127.255.255.253"]],
+        note: "TODO.md lists the steps to move it behind the proxy." } },
+
+    ports: { x: 320, y: 70, w: 150, h: 70, t: "Published ports", s: ["127.255.255.254:80", "127.255.255.254:443"],
+      info: { what: "The only ports this project opens on the PC. All belong to the proxy.", facts: [["compose.yaml", "${MOVIES_IP}:${HTTP_PORT}:80 and :443"], ["daily-digest", "lines commented out"], ["127.0.0.1", "not used"]],
+        note: "No other container has a ports: entry, so nothing else is reachable from outside Docker." } },
+    mounts: { x: 320, y: 180, w: 150, h: 80, t: "Mounted config", s: ["proxy/templates", "certs/  letsencrypt/", "read-only"],
+      info: { what: "Folders the proxy reads at start.", facts: [["Templates", "rendered with envsubst into /etc/nginx"], ["Filter", "only variables matching NGINX_ENVSUBST_FILTER"], ["Apply changes", "scripts/reload.sh"]],
+        note: "A cleanup script removes old rendered files, so a deleted template leaves nothing behind." } },
+    certbot: { x: 320, y: 300, w: 150, h: 60, t: "certbot", s: ["profile: prod", "not started locally"], cls: "disabled",
+      info: { what: "Gets a Let's Encrypt wildcard certificate through Cloudflare DNS.", facts: [["Image", "certbot/dns-cloudflare:v5.10.0"], ["Start", "docker compose --profile prod …"], ["Network", "default, outbound only"]],
+        note: "Locally the proxy uses the certs/ files from your local CA instead." } },
+
+    proxy: { x: 520, y: 100, w: 190, h: 80, t: "proxy (nginx)", s: ["reverse-proxy-nginx:1.30.7", "health: :8081/healthz"],
+      info: { what: "The single entry point. Ends TLS, applies limits, forwards to the sites.", facts: [["Built from", "proxy/Dockerfile on nginx:1.30.7-alpine"], ["Network", "proxy-net"], ["Reloads", "every 12h for renewed certificates"], ["Unknown hosts", "port 80: 444, port 443: handshake refused"]],
+        note: "Routed services wait until the proxy is healthy before they start." } },
+    dns: { x: 740, y: 96, w: 200, h: 50, t: "Docker DNS", s: ["127.0.0.11 · valid 10 s"],
+      info: { what: "Docker's built-in name server inside every container.", facts: [["nginx line", "resolver 127.0.0.11 valid=10s ipv6=off"]],
+        note: "Names are looked up per request, so a stopped app gives 502 instead of stopping nginx from starting." } },
+    ddph: { x: 740, y: 176, w: 200, h: 56, t: "daily-digest", s: ["placeholder · disabled"], cls: "disabled",
+      info: { what: "Placeholder nginx for daily-digest. Not running.", facts: [["Why off", "profiles: [disabled] in compose.yaml"], ["Would listen", "daily-digest:8742"]],
+        note: "It gets replaced by the real app once daily-digest moves to Docker." } },
+    app: { x: 560, y: 300, w: 270, h: 80, t: "pmdb-app", s: ["pmdb-app:1.0.0 · port 8741", "alias “movies” on proxy-net"],
+      info: { what: "The movies web app. It sits on both networks, so it is the only bridge between proxy and database.", facts: [["Image", "pmdb-app:${PMDB_VERSION}, built in the pmdb project"], ["Settings", "apps/pmdb/.env (all of it)"], ["Starts after", "pmdb-db healthy and proxy healthy"], ["Database URL", "jdbc:postgresql://pmdb-db:5432/pmdb"]],
+        note: "pull_policy: never, so the image must exist locally." } },
+    db: { x: 520, y: 410, w: 180, h: 70, t: "pmdb-db", s: ["postgres:17 · :5432", "no published port"],
+      info: { what: "PostgreSQL for pmdb. Only reachable from the private network.", facts: [["Network", "reverse-proxy_pmdb only"], ["Health", "pg_isready every 5 s"], ["Time zone", "TZ from the main .env"]],
+        note: "Keep it without ports:. Use the temporary tunnel when you need DBeaver." } },
+    vol: { x: 760, y: 420, w: 180, h: 60, t: "pmdb-pgdata", s: ["external volume"],
+      info: { what: "Where the database files live.", facts: [["Type", "external: compose never creates or removes it"], ["Mounted at", "/var/lib/postgresql/data"]],
+        note: "docker compose down does not touch it." } },
+    tunnel: { x: 520, y: 505, w: 180, h: 62, t: "pmdb-db-tunnel", s: ["alpine/socat · temporary", "127.0.0.1:15432"], cls: "temp",
+      info: { what: "A throwaway forwarder you start only while working in DBeaver.", facts: [["Network", "reverse-proxy_pmdb"], ["Published", "127.0.0.1:15432, this PC only"], ["Remove", "docker stop pmdb-db-tunnel"]],
+        note: "Started with --rm, so stopping it deletes it." } },
+  };
+
+  const edges = {
+    "browser-hosts": { d: "M140 130 L140 170" },
+    "ca-browser": { d: "M40 315 C14 315 14 95 40 95" },
+    "browser-ports": { d: "M240 95 L320 95" },
+    "ports-proxy": { d: "M470 120 L520 120" },
+    "mounts-proxy": { d: "M470 220 C495 220 495 160 520 160" },
+    "proxy-dns": { d: "M710 122 L740 121" },
+    "proxy-ddph": { d: "M710 160 C726 160 724 204 740 204", cls: "disabled" },
+    "proxy-app": { d: "M615 180 C615 240 650 240 650 300" },
+    "app-db": { d: "M625 380 L612 410" },
+    "db-vol": { d: "M700 450 L760 450" },
+    "browser-ddwin": { d: "M240 118 C284 118 284 535 240 535" },
+    "dbeaver-db": { d: "M240 412 C360 392 430 436 520 440", cls: "temp" },
+    "dbeaver-tunnel": { d: "M240 430 C380 430 380 536 520 536", cls: "temp" },
+    "tunnel-db": { d: "M610 505 L610 480", cls: "temp" },
+  };
+
+  const C = {
+    hosts: { file: "C:\\Windows\\System32\\drivers\\etc\\hosts", code: "127.255.255.254 movies.schwiede.com\n127.255.255.253 daily-digest.schwiede.com" },
+  };
+
+  const scenarios = [
+    { id: "https", name: "Open movies", steps: [
+      { t: "You open the site", n: ["browser"], p: [], x: "You type https://movies.schwiede.com. Nothing has left the PC yet." },
+      { t: "Windows finds the address in the hosts file", n: ["browser", "hosts"], p: ["browser-hosts"],
+        x: "Windows checks the hosts file before asking any DNS server. The entry points to 127.255.255.254, a loopback address reserved for this site.", c: C.hosts },
+      { t: "The browser connects to the proxy", n: ["browser", "ports", "proxy"], p: ["browser-ports", "ports-proxy"],
+        x: "The browser opens a connection to 127.255.255.254:443. Docker Desktop listens on exactly that address because compose publishes the proxy's ports there, and hands the connection to the proxy container.",
+        c: { file: "compose.yaml", code: 'ports:\n  - "${MOVIES_IP:?}:${HTTP_PORT:?}:80"\n  - "${MOVIES_IP:?}:${HTTPS_PORT:?}:443"' } },
+      { t: "nginx picks the site and proves who it is", n: ["proxy", "mounts", "ca", "browser"], p: ["mounts-proxy", "ca-browser"],
+        x: "nginx matches the name the browser sent (SNI) to server_name and shows the wildcard certificate *.schwiede.com from certs/. The browser accepts it because it trusts your local CA.",
+        c: { file: "proxy/templates/conf.d/movies.conf.template", code: "listen 443 ssl;\nhttp2  on;\nserver_name ${MOVIES_HOST};\ninclude /etc/nginx/snippets/ssl.conf;" } },
+      { t: "Shared rules run first", n: ["proxy"], p: [],
+        x: "The request already uses HTTPS, so the redirect does nothing. Your IP may send 10 requests per second with a burst of 20 and keep 10 connections open. The response will carry HSTS and nosniff headers.",
+        c: { file: ".env", code: "RATE_LIMIT=10r/s\nRATE_LIMIT_BURST=20\nCONN_LIMIT_PER_IP=10\nHSTS_MAX_AGE=300" } },
+      { t: "nginx looks up “movies” in Docker DNS", n: ["proxy", "dns"], p: ["proxy-dns"],
+        x: "On every request (cached 10 s) nginx asks Docker's DNS for movies. That name is a network alias of pmdb-app on proxy-net. If the app is stopped you get a 502 and nginx keeps running.",
+        c: { file: "proxy/templates/nginx.conf.template · movies.conf.template", code: "resolver  127.0.0.11  valid=10s  ipv6=off;\nset $backend movies:${MOVIES_PORT};" } },
+      { t: "The request is forwarded to pmdb-app", n: ["proxy", "app"], p: ["proxy-app"],
+        x: "Inside Docker the request goes as plain HTTP to port 8741. nginx adds the X-Forwarded headers, so the app knows the real client IP and that it came in over HTTPS.",
+        c: { file: "proxy/templates/snippets/proxy.conf.template", code: "proxy_set_header Host               $host;\nproxy_set_header X-Forwarded-For    $remote_addr;\nproxy_set_header X-Forwarded-Proto  $scheme;\nproxy_pass http://$backend;   # movies:8741" } },
+      { t: "pmdb-app reads its data", n: ["app", "db", "vol"], p: ["app-db", "db-vol"],
+        x: "pmdb-app queries PostgreSQL over the private network reverse-proxy_pmdb. The proxy is not on that network, so it can never reach the database. The data itself lives in the volume pmdb-pgdata.",
+        c: { file: "apps/pmdb/compose.yaml", code: "SPRING_DATASOURCE_URL: jdbc:postgresql://pmdb-db:5432/${POSTGRES_DB}" } },
+      { t: "The page comes back", n: ["browser", "ports", "proxy", "app", "db"], p: ["-app-db", "-proxy-app", "-ports-proxy", "-browser-ports"], st: ["ok", "200 OK"],
+        x: "The answer takes the same way back: database to app, app to proxy, and encrypted again from the proxy to your browser." },
+    ] },
+    { id: "http", name: "Plain http://", steps: [
+      { t: "You open the http:// address", n: ["browser"], p: [], x: "You type http://movies.schwiede.com, or just the name and the browser tries plain HTTP." },
+      { t: "Same address, port 80", n: ["browser", "hosts", "ports", "proxy"], p: ["browser-hosts", "browser-ports", "ports-proxy"],
+        x: "The hosts file gives 127.255.255.254 again, but this time the browser connects to port 80.", c: { file: "compose.yaml", code: '- "${MOVIES_IP:?}:${HTTP_PORT:?}:80"' } },
+      { t: "nginx sends you to HTTPS", n: ["proxy", "browser", "ports"], p: ["-ports-proxy", "-browser-ports"], st: ["info", "301"],
+        x: "nginx answers with a 301 redirect to the https:// address. The app is never contacted.",
+        c: { file: "proxy/templates/snippets/https-redirect.conf.template", code: "if ($scheme = http) {\n    return 301 https://$host$request_uri;\n}" } },
+      { t: "The browser follows it", n: ["browser"], p: [], st: ["info", "→ HTTPS"],
+        x: "The browser opens the https:// address and the normal flow starts.", go: "https" },
+    ] },
+    { id: "login", name: "Log in", steps: [
+      { t: "The login form is sent", n: ["browser", "ports", "proxy"], p: ["browser-ports", "ports-proxy"], x: "Your login form posts to /api/auth/login." },
+      { t: "A stricter limit applies to this one path", n: ["proxy"], p: [],
+        x: "This exact path has its own block with the strict zone: 1 request per second, burst 3. Other auth paths like /api/auth/session keep the normal limit, because pmdb calls it while you browse.",
+        c: { file: "proxy/templates/conf.d/movies.conf.template", code: "location = /api/auth/login {\n    include /etc/nginx/snippets/strict-limits.conf;\n    include /etc/nginx/snippets/proxy.conf;\n    proxy_pass http://$backend;\n}" } },
+      { t: "Allowed attempts reach the app", n: ["proxy", "app"], p: ["proxy-app"],
+        x: "pmdb-app checks the password against the hashes in apps/pmdb/.env.", c: { file: "apps/pmdb/.env", code: "APP_PASSWORD_HASH_NORMAL='…'\nAPP_PASSWORD_HASH_FULL='…'" } },
+      { t: "Fast repeats are turned away", n: ["proxy", "ports", "browser"], p: ["-ports-proxy", "-browser-ports"], st: ["bad", "429"],
+        x: "More attempts than the limit allows get 429 Too Many Requests from nginx and never reach the app.", c: { file: ".env", code: "STRICT_RATE_LIMIT=1r/s\nSTRICT_RATE_LIMIT_BURST=3" } },
+    ] },
+    { id: "unknown", name: "Unknown name", steps: [
+      { t: "A request with a name no site claims", n: ["browser", "ports", "proxy"], p: ["browser-ports", "ports-proxy"],
+        x: "Someone connects to 127.255.255.254 with an unknown host name, or with the bare IP." },
+      { t: "Port 80: connection closed", n: ["proxy"], p: [], st: ["bad", "444"],
+        x: "The default server closes the connection without sending anything back.",
+        c: { file: "proxy/templates/conf.d/00-default.conf.template", code: "server {\n    listen 80 default_server;\n    server_name _;\n    return 444;\n}" } },
+      { t: "Port 443: handshake refused", n: ["proxy"], p: [], st: ["bad", "refused"],
+        x: "The TLS handshake is rejected, so no certificate is shown and no host name is revealed.",
+        c: { file: "proxy/templates/conf.d/00-default.conf.template", code: "server {\n    listen 443 ssl default_server;\n    ssl_reject_handshake on;\n}" } },
+    ] },
+    { id: "dd", name: "daily-digest", steps: [
+      { t: "A different address", n: ["browser", "hosts"], p: ["browser-hosts"],
+        x: "You open daily-digest.schwiede.com. The hosts file points it to 127.255.255.253.", c: C.hosts },
+      { t: "The Windows app answers directly", n: ["browser", "ddwin"], p: ["browser-ddwin"], st: ["ok", "no proxy"],
+        x: "daily-digest runs as a Windows scheduled task and listens on that address itself. Docker and nginx are not involved." },
+      { t: "The proxy leaves that address alone", n: ["ports", "proxy", "ddph"], p: [],
+        x: "nginx already has a server block for daily-digest, but its two port lines are commented out and the placeholder container is disabled. TODO.md lists the migration steps.",
+        c: { file: "compose.yaml", code: '# - "${DAILY_DIGEST_IP:?}:${HTTP_PORT:?}:80"\n# - "${DAILY_DIGEST_IP:?}:${HTTPS_PORT:?}:443"\n…\ndaily-digest:\n  profiles: [disabled]' } },
+    ] },
+    { id: "db", name: "Open the database", steps: [
+      { t: "DBeaver has no way in", n: ["dbeaver", "db"], p: ["dbeaver-db"], blocked: true, st: ["bad", "blocked"],
+        x: "pmdb-db publishes no port and only sits on reverse-proxy_pmdb, so nothing on the PC can reach it. That is on purpose." },
+      { t: "Start a temporary tunnel", n: ["tunnel", "db"], p: [],
+        x: "Start a small forwarder container on the private network. It publishes 127.0.0.1:15432, which only this PC can reach.",
+        c: { file: "PowerShell", code: "docker run --rm -d --name pmdb-db-tunnel --network reverse-proxy_pmdb -p 127.0.0.1:15432:5432 alpine/socat tcp-listen:5432,fork,reuseaddr tcp-connect:pmdb-db:5432", copy: true } },
+      { t: "Connect DBeaver to localhost:15432", n: ["dbeaver", "tunnel", "db", "vol"], p: ["dbeaver-tunnel", "tunnel-db"], st: ["ok", "connected"],
+        x: "Create a PostgreSQL connection to localhost:15432 with database pmdb and the user and password from apps/pmdb/.env. The tunnel forwards it to pmdb-db:5432. You are working on live data, so take a backup first for bigger changes." },
+      { t: "Stop it when you're done", n: ["tunnel"], p: [],
+        x: "Stopping the tunnel deletes it (it was started with --rm). The database is private again.",
+        c: { file: "PowerShell", code: "docker stop pmdb-db-tunnel", copy: true } },
+    ] },
+  ];
+
+  // ---------- render SVG ----------
+  const svg = document.getElementById("svg");
+  const el = (tag, attrs, parent) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  const defs = el("defs", {}, svg);
+  [["arr", "arrowhead"], ["arr-on", "arrowhead-on"]].forEach(([id, cls]) => {
+    const m = el("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" }, defs);
+    el("path", { d: "M0 0 L10 5 L0 10 z", class: cls }, m);
+  });
+
+  zones.forEach(z => {
+    const g = el("g", { class: "zone " + z.cls }, svg);
+    el("rect", { x: z.x, y: z.y, width: z.w, height: z.h, rx: 10 }, g);
+    el("text", { x: z.lx, y: z.ly }, g).textContent = z.label;
+  });
+
+  const edgeEls = {};
+  const edgeLayer = el("g", {}, svg);
+  for (const id in edges) {
+    const e = edges[id];
+    edgeEls[id] = el("path", { d: e.d, class: "edge " + (e.cls || ""), "marker-end": "url(#arr)" }, edgeLayer);
+  }
+
+  const nodeEls = {};
+  for (const id in nodes) {
+    const n = nodes[id];
+    const g = el("g", { class: "node " + (n.cls || ""), tabindex: "0", role: "button", "aria-label": n.t + " details" }, svg);
+    el("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: 7 }, g);
+    const lines = n.s.length;
+    const top = n.y + n.h / 2 - (lines * 14) / 2 + 3;
+    el("text", { class: "t", x: n.x + 12, y: top }, g).textContent = n.t;
+    n.s.forEach((s, i) => { el("text", { class: "s", x: n.x + 12, y: top + 17 + i * 14 }, g).textContent = s; });
+    g.addEventListener("click", () => showNode(id));
+    g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showNode(id); } });
+    nodeEls[id] = g;
+  }
+
+  const xmark = el("g", { visibility: "hidden" }, svg);
+  el("path", { d: "M-7 -7 L7 7 M7 -7 L-7 7", class: "xmark" }, xmark);
+  const packet = el("circle", { r: 7, class: "packet", visibility: "hidden" }, svg);
+
+  // ---------- state ----------
+  let sc = 0, st = 0, selNode = null;
+  try { const s = JSON.parse(localStorage.getItem("proxymap") || "null"); if (s && scenarios[s.sc]) { sc = s.sc; st = Math.min(s.st, scenarios[sc].steps.length - 1); } } catch (e) {}
+  const save = () => { try { localStorage.setItem("proxymap", JSON.stringify({ sc, st })); } catch (e) {} };
+
+  const tabs = document.getElementById("tabs");
+  scenarios.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.className = "tab"; b.type = "button"; b.role = "tab"; b.id = "tab-" + s.id; b.textContent = s.name;
+    b.addEventListener("click", () => { sc = i; st = 0; selNode = null; render(); });
+    tabs.appendChild(b);
+  });
+
+  const panel = document.getElementById("panel");
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function codeBox(c) {
+    return `<div class="codebox"><div class="file"><span>${esc(c.file)}</span><button class="copy" type="button" data-copy>Copy</button></div><pre>${esc(c.code)}</pre></div>`;
+  }
+
+  function render() {
+    save();
+    const S = scenarios[sc], step = S.steps[st];
+    [...tabs.children].forEach((b, i) => b.setAttribute("aria-selected", i === sc ? "true" : "false"));
+
+    svg.classList.add("dimming");
+    for (const id in nodeEls) {
+      nodeEls[id].classList.toggle("on", step.n.includes(id));
+      nodeEls[id].classList.toggle("sel", id === selNode);
+    }
+    const active = step.p.map(p => p.replace(/^-/, ""));
+    for (const id in edgeEls) {
+      const on = active.includes(id);
+      edgeEls[id].classList.toggle("on", on);
+      edgeEls[id].classList.toggle("blocked", on && !!step.blocked);
+      edgeEls[id].setAttribute("marker-end", on && !step.blocked ? "url(#arr-on)" : "url(#arr)");
+    }
+    animate(step);
+
+    if (selNode) { renderNode(selNode); return; }
+    const chip = step.st ? `<span class="chip ${step.st[0]}">${esc(step.st[1])}</span>` : "";
+    const dots = S.steps.map((_, i) => `<button class="dot ${i === st ? "cur" : ""}" type="button" data-step="${i}" aria-label="Step ${i + 1}"></button>`).join("");
+    panel.innerHTML = `
+      <div class="eyebrow"><span>${esc(S.name)} · step ${st + 1} of ${S.steps.length}</span>${chip}</div>
+      <h2>${esc(step.t)}</h2>
+      <p>${esc(step.x)}</p>
+      ${step.c ? codeBox(step.c) : ""}
+      ${step.go ? `<p><button class="link" type="button" data-go="${step.go}">Continue with “Open movies”</button></p>` : ""}
+      <div class="controls">
+        <button class="btn" type="button" id="prev" ${st === 0 ? "disabled" : ""}>Back</button>
+        <button class="btn primary" type="button" id="next">${st === S.steps.length - 1 ? "Start over" : "Next"}</button>
+        <div class="dots">${dots}</div>
+      </div>
+      <p class="hint">Arrow keys move between steps. Click a box in the diagram for its settings.</p>`;
+    panel.querySelector("#prev").onclick = () => { st--; render(); };
+    panel.querySelector("#next").onclick = () => { st = st === S.steps.length - 1 ? 0 : st + 1; render(); };
+    panel.querySelectorAll("[data-step]").forEach(d => d.onclick = () => { st = +d.dataset.step; render(); });
+    const go = panel.querySelector("[data-go]");
+    if (go) go.onclick = () => { sc = scenarios.findIndex(s => s.id === go.dataset.go); st = 2; render(); };
+    wireCopy();
+  }
+
+  function renderNode(id) {
+    const n = nodes[id], i = n.info;
+    const tag = n.cls === "disabled" ? `<span class="chip">off</span>` : n.cls === "temp" ? `<span class="chip info">temporary</span>` : "";
+    panel.innerHTML = `
+      <div class="eyebrow"><span>Part of the setup</span>${tag}</div>
+      <h2>${esc(n.t)}</h2>
+      <p>${esc(i.what)}</p>
+      <dl class="facts">${i.facts.map(f => `<dt>${esc(f[0])}</dt><dd>${esc(f[1])}</dd>`).join("")}</dl>
+      <p class="hint">${esc(i.note)}</p>
+      <div class="controls"><button class="btn primary" type="button" id="back">Back to “${esc(scenarios[sc].name)}”</button></div>`;
+    panel.querySelector("#back").onclick = () => { selNode = null; render(); };
+  }
+
+  function showNode(id) { selNode = id; render(); }
+
+  function wireCopy() {
+    panel.querySelectorAll("[data-copy]").forEach(b => {
+      b.onclick = () => {
+        const pre = b.closest(".codebox").querySelector("pre");
+        const done = () => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1400); };
+        const fallback = () => { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "Selected"; };
+        try { navigator.clipboard.writeText(pre.textContent).then(done, fallback); } catch (e) { fallback(); }
+      };
+    });
+  }
+
+  // ---------- packet animation ----------
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let raf = 0;
+  function animate(step) {
+    cancelAnimationFrame(raf);
+    xmark.setAttribute("visibility", "hidden");
+    packet.classList.toggle("bad", !!step.blocked);
+    if (!step.p.length) { packet.setAttribute("visibility", "hidden"); return; }
+    const segs = step.p.map(p => ({ el: edgeEls[p.replace(/^-/, "")], rev: p[0] === "-" }));
+    segs.forEach(s => s.len = s.el.getTotalLength());
+    const per = 750, pause = 700, stopAt = step.blocked ? 0.55 : 1;
+    const total = segs.length * per;
+    const place = (seg, f) => {
+      const t = seg.rev ? 1 - f : f;
+      const pt = seg.el.getPointAtLength(seg.len * t);
+      packet.setAttribute("cx", pt.x); packet.setAttribute("cy", pt.y);
+      return pt;
+    };
+    packet.setAttribute("visibility", "visible");
+    if (reduce) {
+      const pt = place(segs[segs.length - 1], stopAt);
+      if (step.blocked) { xmark.setAttribute("transform", `translate(${pt.x} ${pt.y - 18})`); xmark.setAttribute("visibility", "visible"); }
+      return;
+    }
+    let start = null;
+    const tick = ts => {
+      if (start === null) start = ts;
+      const el = (ts - start) % (total * stopAt + pause);
+      const moving = Math.min(el, total * stopAt);
+      const idx = Math.min(Math.floor(moving / per), segs.length - 1);
+      const f = Math.min((moving - idx * per) / per, 1);
+      const pt = place(segs[idx], f);
+      if (step.blocked) {
+        const at = el >= total * stopAt;
+        xmark.setAttribute("transform", `translate(${pt.x} ${pt.y - 18})`);
+        xmark.setAttribute("visibility", at ? "visible" : "hidden");
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  }
+
+  document.addEventListener("keydown", ev => {
+    if (ev.target.closest && ev.target.closest("input, textarea")) return;
+    const S = scenarios[sc];
+    if (ev.key === "ArrowRight" && st < S.steps.length - 1) { selNode = null; st++; render(); }
+    if (ev.key === "ArrowLeft" && st > 0) { selNode = null; st--; render(); }
+  });
+
+  render();
+})();
+</script>
