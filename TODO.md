@@ -11,14 +11,17 @@ The certificates exist and the HTTP -> HTTPS redirect is on. Left to check:
 
 daily-digest is deactivated in `compose.yaml` (`profiles: [disabled]`) until then,
 and `daily-digest.schwiede.com` is served by the app directly on Windows (its
-`[server] bind` is `127.255.255.253`); the proxy leaves that address free.
+`[server] bind` is `127.255.255.253`, `DAILY_DIGEST_IP` in `.env`); the proxy leaves that
+address free.
 
 - [ ] Do the app migrations needed to run it in a container
 - [ ] Add a Dockerfile to the app
-- [ ] Make it listen on `0.0.0.0` and the port `DAILY_DIGEST_PORT`
+- [ ] Make it listen on `0.0.0.0` and port 8080, like every app
 - [ ] Keep its data in a volume and its secrets in an ignored env file, not in the image
 - [ ] Run its scheduled job in Docker as well
 - [ ] Create `apps/daily-digest/compose.yaml` (README, "Add a service"), add it to `include:`
       and delete the placeholder block in `compose.yaml`
 - [ ] Disable the Windows scheduled tasks "DailyDigest Server" and "DailyDigest Run"
-- [ ] Uncomment the two `DAILY_DIGEST_IP` port lines in `compose.yaml`, then `docker compose up -d`
+- [ ] Run `docker compose up -d`
+- [ ] Point its name to `INGRESS_IP`: delete `DAILY_DIGEST_IP` from `.env` and `.env.example`, run
+      `scripts/hosts-entries.sh` and change the `daily-digest.schwiede.com` line in the hosts file

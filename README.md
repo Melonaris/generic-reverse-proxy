@@ -3,17 +3,21 @@
 One nginx entry point on ports 80/443 that routes requests to Docker services by
 hostname (`movies.schwiede.com` → pmdb app, `budget.schwiede.com` → budget
 planner, `daily-digest.schwiede.com` → `daily-digest` container). Only nginx publishes ports: the sites are reached
-over the Docker network and open nothing on your machine. The proxy listens only
-on one loopback address per site, so `127.0.0.1` stays free for other work:
+over the Docker network and open nothing on your machine. The proxy listens on one
+loopback address, `INGRESS_IP`, so `127.0.0.1` stays free for other work. All site
+names point to it, and nginx picks the site by host name:
 
 | Site | Address on this machine |
 |---|---|
-| `movies.schwiede.com` | `127.255.255.254` |
-| `daily-digest.schwiede.com` | `127.255.255.253` |
-| `budget.schwiede.com` | `127.255.255.252` |
+| `movies.schwiede.com` | `127.255.255.254` (`INGRESS_IP`) |
+| `budget.schwiede.com` | `127.255.255.254` (`INGRESS_IP`) |
+| `daily-digest.schwiede.com` | `127.255.255.253` (`DAILY_DIGEST_IP`, not nginx) |
 
-For now `daily-digest` runs directly on Windows and listens on its address
-itself, so its two `ports` lines in `compose.yaml` are commented out.
+For now `daily-digest` runs directly on Windows and listens on its own address
+itself. The proxy does not claim that address, so never set `INGRESS_IP` to it.
+
+Inside Docker, every app listens on port 8080. They don't collide, because each
+container has its own address on the Docker network.
 
 Features:
 - **Routing:** host-based routing over a shared Docker network.
@@ -133,10 +137,11 @@ All settings are in `.env` (copied from `.env.example`, where each one is explai
 
 | Group | Settings |
 |---|---|
-| Sites | `<NAME>_HOST`, `<NAME>_IP`, `<NAME>_PORT`: host name, address on this machine, Docker-internal port |
+| Entrance | `INGRESS_IP`: the address on this machine where nginx listens, for all sites |
+| Sites | `<NAME>_HOST`: host name. `DAILY_DIGEST_IP`: only until daily-digest runs in Docker, read by `hosts-entries.sh` |
 | Domain | `DOMAIN`: parent domain of all hosts, used for certificates |
 | Time zone | `TZ` (`Europe/Zurich`), used by every container including the apps |
-| Ports on your machine | `HTTP_PORT`, `HTTPS_PORT` (proxy only, on every `<NAME>_IP`) |
+| Ports on your machine | `HTTP_PORT`, `HTTPS_PORT` (proxy only, on `INGRESS_IP`) |
 | Network | `PROXY_NETWORK`, `PROXY_SUBNET` |
 | TLS | `SSL_CERT`, `SSL_KEY`, `SSL_PROTOCOLS`, `HSTS_MAX_AGE` |
 | Rate limits | `RATE_LIMIT`, `RATE_LIMIT_BURST`, `STRICT_RATE_LIMIT`, `STRICT_RATE_LIMIT_BURST`, `CONN_LIMIT_PER_IP` |
@@ -168,7 +173,7 @@ the project folder starts the proxy and all apps.
 | Only the web service joins `proxy`, with the site's name as alias | alias `movies` |
 | Name a published image, never build it here | `ghcr.io/melonaris/pmdb-app:${APP_VERSION}` |
 | The version is one line, `APP_VERSION` in the app's `.env` | image tag and the footer's version |
-| No `ports:` | the proxy reaches the app over Docker |
+| The web service listens on port 8080, no `ports:` | `SERVER_PORT: "8080"`; the proxy reaches it over Docker |
 
 All apps are one Compose project: `docker compose down` stops them all. To work on
 one, name its services: `docker compose logs -f pmdb-app`,
@@ -258,9 +263,11 @@ docker start budget-backend
 Publish the first release before you start. The database starts **empty**; data
 of the former stack in the budget source folder is not taken over.
 
-> Once this folder holds the budget files, the proxy from before them cannot
-> restart (it lacks the `BUDGET_*` values the new site file needs) until step 3
-> has recreated it. Check out these files only when you are ready to do this.
+> Containers created before every app moved to port 8080 don't fit the files in
+> this folder. If the old proxy restarts (also with Docker Desktop or the PC) or
+> you run `scripts/reload.sh` before step 3, nginx looks for pmdb on port 8080
+> while the old `pmdb-app` still listens on its former port: movies returns 502.
+> Step 3 recreates both. No data is affected.
 
 1. **Remove the former stack's containers**, if they are still there. Its volume
    `personal-budget-planning_db-data` stays, unused. **Don't add `-v`** if you
@@ -272,9 +279,8 @@ of the former stack in the budget source folder is not taken over.
    - `apps/budget/.env` (from `.env.example`): `APP_VERSION`, `POSTGRES_*` with a
      password of your choice, and `APP_ADMIN_USERNAME` / `APP_ADMIN_PASSWORD`
      (at least 12 characters) for your login.
-   - `.env`: `BUDGET_HOST=budget.schwiede.com`, `BUDGET_IP=127.255.255.252`,
-     `BUDGET_PORT=8743`.
-   - hosts file: `127.255.255.252 budget.schwiede.com`.
+   - `.env`: `BUDGET_HOST=budget.schwiede.com`.
+   - hosts file: `127.255.255.254 budget.schwiede.com` (`INGRESS_IP`).
    - `docker login ghcr.io`, if not done yet. The existing local certificate
      (`*.schwiede.com`) already covers the new name.
 3. **Create the data volume and start:** `docker volume create budget-pgdata`,
@@ -285,19 +291,15 @@ of the former stack in the budget source folder is not taken over.
 
 ## Add a service
 
-Example: a `photos` app on port 8744.
+Example: a `photos` app.
 
 | File | What to add |
 |---|---|
-| `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com`, `PHOTOS_IP=127.255.255.251`, `PHOTOS_PORT=8744` |
-| `compose.yaml`, `proxy` → `environment` | `PHOTOS_HOST: ${PHOTOS_HOST:?}` and `PHOTOS_PORT: ${PHOTOS_PORT:?}` |
-| `compose.yaml`, `proxy` ports | `"${PHOTOS_IP:?}:${HTTP_PORT:?}:80"` and `"${PHOTOS_IP:?}:${HTTPS_PORT:?}:443"` |
+| `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com` |
+| `compose.yaml`, `proxy` → `environment` | `PHOTOS_HOST: ${PHOTOS_HOST:?}` |
 | `proxy/templates/conf.d/photos.conf.template` | a copy of `movies.conf.template`; replace `movies` with `photos` and `MOVIES_` with `PHOTOS_`, adjust the login path |
 | `apps/photos/compose.yaml` and `include:` | the app (below), or a placeholder block in `compose.yaml` |
-| hosts file | `127.255.255.251 photos.schwiede.com` |
-
-A site can also share an existing address: set its `_IP` to that address and skip
-the `ports` lines (the same address can't be listed twice).
+| hosts file | `127.255.255.254 photos.schwiede.com` (`INGRESS_IP`) |
 
 ```yaml
 # apps/photos/compose.yaml
@@ -309,22 +311,21 @@ services:
       proxy:
         condition: service_healthy
     environment:
-      PORT: ${PHOTOS_PORT:?}       # use the setting your app reads its port from
+      PORT: "8080"                 # use the setting your app reads its port from
     networks:
       proxy:
         aliases: [photos]          # the name nginx forwards to
 ```
 
-- The app must listen on that port **on `0.0.0.0`** inside the container. An app
+- The app must listen on port 8080 **on `0.0.0.0`** inside the container. An app
   bound to `127.0.0.1` can't be reached by the proxy (502).
 - A placeholder instead (in `compose.yaml`, under `services`):
   ```yaml
     photos:
       <<: *placeholder
       environment:
-        NGINX_ENVSUBST_FILTER: "^(SERVICE_NAME|PORT)$$"
+        NGINX_ENVSUBST_FILTER: "^SERVICE_NAME$$"
         SERVICE_NAME: photos
-        PORT: ${PHOTOS_PORT:?}
   ```
 - The variable prefix must match the site name (`daily-digest` → `DAILY_DIGEST_`),
   because the scripts find sites that way.
@@ -340,8 +341,7 @@ returns 502 and does not stop nginx.
 | What changes | Edit | Then |
 |---|---|---|
 | A site's host name | `<NAME>_HOST` in `.env` | `docker compose up -d`, update the hosts file |
-| A site's address on this machine | `<NAME>_IP` in `.env` | `docker compose up -d`, update the hosts file |
-| A site's port | `<NAME>_PORT` in `.env` | `docker compose up -d` |
+| The address on this machine (all sites) | `INGRESS_IP` in `.env` | `docker compose up -d`, update the hosts file |
 | The domain | `DOMAIN` and every `<NAME>_HOST` in `.env` | `scripts/gen-local-certs.sh --new-ca`, import the new CA, `docker compose up -d`, update the hosts file |
 | A service's name | its block in `compose.yaml`, the variable prefix (`.env`, `compose.yaml`) and its `conf.d` file | `docker compose up -d --remove-orphans`, update the hosts file if the host changed |
 
@@ -483,7 +483,7 @@ scripts/test.sh
 LOAD_REQUESTS=100 scripts/test.sh
 ```
 
-Checks: each published address on this machine, the HTTPS redirect per site (or plain HTTP routing if the redirect is commented out), HTTPS
+Checks: every site on the published address of this machine, the HTTPS redirect per site (or plain HTTP routing if the redirect is commented out), HTTPS
 routing + HTTP/2 per site, refused unknown hosts (HTTP and HTTPS) and bare IPs,
 hidden version and HSTS, the 200/429 split under load and the strict login limit.
 TLS is verified against `certs/local-ca.crt` (no `-k`).
@@ -514,11 +514,11 @@ Validate the config alone: `docker compose run --rm --no-deps proxy nginx -t`
 ## Troubleshooting
 
 - **Other programs on port 80/443:** on Windows, a program on `127.0.0.1` or
-  `0.0.0.0` can run next to the proxy; requests to the site addresses still reach
+  `0.0.0.0` can run next to the proxy; requests to `INGRESS_IP` still reach
   nginx (checked with the proxy started first). If the proxy fails to start with
-  "port is already allocated", find the program holding that site address.
-- **Site addresses:** `127.255.255.255` can't be used (broadcast address). macOS
-  needs an alias for each extra loopback address
+  "port is already allocated", find the program holding that address.
+- **`INGRESS_IP`:** `127.255.255.255` can't be used (broadcast address). macOS
+  needs an alias for an extra loopback address
   (`sudo ifconfig lo0 alias <address>`).
 - **All local clients share one IP**: on Docker Desktop (Windows/macOS) published
   ports show the Docker gateway (e.g. `172.30.0.1`) as client IP. On a Linux
@@ -567,7 +567,7 @@ Rules:
       attackers bypass Cloudflare and its protection)
 - [ ] `HSTS_MAX_AGE=31536000` once HTTPS works reliably
 - [ ] Review rate limits for real traffic; add strict limits for every login/upload path
-- [ ] In `compose.yaml`, replace the per-site loopback `ports` lines with
+- [ ] In `compose.yaml`, replace the two `INGRESS_IP` `ports` lines with
       `"80:80"` and `"443:443"`, so the proxy is reachable from outside
 - [ ] Replace the remaining placeholders with the real apps
 - [ ] Every site without its own login has basic auth (or stays internal)

@@ -1,7 +1,7 @@
 # movies (the pmdb app, apps/pmdb/)
 #   public:  ${MOVIES_HOST}
-#   backend: network name "movies", port ${MOVIES_PORT} (Docker network only)
-#   Both values are set in .env.
+#   backend: network name "movies", port 8080 (Docker network only; the same for every app)
+#   The host name is set in .env.
 server {
     listen 80;
     listen 443 ssl;
@@ -12,7 +12,7 @@ server {
     include /etc/nginx/snippets/ssl.conf;
     include /etc/nginx/snippets/limits.conf;
 
-    set $backend movies:${MOVIES_PORT};
+    set $backend movies:8080;
 
     location / {
         include /etc/nginx/snippets/proxy.conf;
