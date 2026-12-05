@@ -1,5 +1,6 @@
 # pmdb: web app and database. Included by the main compose.yaml, so
 # "docker compose up -d" in the project folder starts it together with the proxy.
+# Secrets: secrets/prod.enc.yaml, so start with scripts/compose.sh or .ps1.
 # Settings: apps/pmdb/.env (used by compose and handed to the app). APP_VERSION there selects the image
 # and is the version the footer shows.
 # The image is built and published by the pmdb source project (scripts/release.sh), pulled from ghcr.io here.
@@ -16,7 +17,7 @@ services:
       # database, see "pmdb" in the README.
       POSTGRES_DB: ${POSTGRES_DB:?set it in apps/pmdb/.env}
       POSTGRES_USER: ${POSTGRES_USER:?set it in apps/pmdb/.env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in apps/pmdb/.env}
+      POSTGRES_PASSWORD: ${PMDB_POSTGRES_PASSWORD:?missing, see secrets/prod.example.yaml}
       TZ: ${TZ:?set it in the main .env}
     volumes:
       - pmdb-pgdata:/var/lib/postgresql/data
@@ -36,10 +37,16 @@ services:
         condition: service_healthy
       proxy:
         condition: service_healthy
-    env_file: [.env]               # every pmdb setting reaches the app
+    env_file: [.env]               # every plain pmdb setting reaches the app
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://pmdb-db:5432/${POSTGRES_DB}
       APP_VERSION: ${APP_VERSION:?set it in apps/pmdb/.env}   # the footer's version
+      # Secrets, from secrets/prod.enc.yaml. Never put them in .env.
+      POSTGRES_PASSWORD: ${PMDB_POSTGRES_PASSWORD:?missing, see secrets/prod.example.yaml}
+      APP_PASSWORD_HASH_NORMAL: ${PMDB_APP_PASSWORD_HASH_NORMAL:?missing, see secrets/prod.example.yaml}
+      APP_PASSWORD_HASH_FULL: ${PMDB_APP_PASSWORD_HASH_FULL:?missing, see secrets/prod.example.yaml}
+      APP_RANKING_TOKEN_SECRET: ${PMDB_APP_RANKING_TOKEN_SECRET:?missing, see secrets/prod.example.yaml}
+      TMDB_API_KEY: ${PMDB_TMDB_API_KEY:-}
       SERVER_PORT: "8080"          # every app listens on 8080 inside Docker (movies.conf.template)
       TZ: ${TZ:?set it in the main .env}
     healthcheck:

@@ -38,6 +38,7 @@ Features:
 | nginx | ≥ 1.19.4 | `ssl_reject_handshake` for unknown hosts |
 | bash | Git Bash on Windows | scripts in `scripts/` |
 | OpenSSL | 3.x | `gen-local-certs.sh` (ships with Git Bash) |
+| SOPS and age | recent | decrypt `secrets/prod.enc.yaml` (see "Secrets") |
 | ghcr.io login | `read:packages` | the app images are private: `docker login ghcr.io` once |
 
 ## Quick start (local)
@@ -46,9 +47,10 @@ Features:
 cp .env.example .env                 # host names, addresses, ports, limits
 cp apps/pmdb/.env.example apps/pmdb/.env           # fill in, see "pmdb"
 cp apps/budget/.env.example apps/budget/.env       # fill in, see "budget"
+sops secrets/prod.enc.yaml           # the secrets, see "Secrets"
 scripts/gen-local-certs.sh           # local CA + *.schwiede.com certificate
-docker compose up -d                 # proxy, apps and databases; only pulls, never builds
-scripts/test.sh                      # end-to-end checks (takes a few minutes)
+scripts/compose.sh up                # proxy, apps and databases; only pulls, never builds
+scripts/compose.sh test              # end-to-end checks (takes a few minutes)
 ```
 
 nginx loads the certificate at start, so create it before the first start.
@@ -66,7 +68,7 @@ of any real site with these names.
 The app images must be published and the two data volumes must exist (see "pmdb"
 and "budget").
 
-Stop with `docker compose down`.
+Stop with `scripts/compose.sh down`.
 
 **Start order:** every site has `depends_on: proxy` with
 `condition: service_healthy`, so nginx answers before any of them starts. The
@@ -131,9 +133,54 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 └── letsencrypt/                  created by certbot in prod (git-ignored)
 ```
 
+## Secrets
+
+Passwords, password hashes and tokens are in one file, `secrets/prod.enc.yaml`,
+encrypted with [SOPS](https://github.com/getsops/sops) and an age key. The names
+are in `secrets/prod.example.yaml`. Everything else stays in the plain `.env`
+files.
+
+**Start everything through the wrapper**, `scripts/compose.sh` (PowerShell:
+`.\scripts\compose.ps1`). It decrypts into the environment of one command and
+writes no file. Plain `docker compose` stops with a "missing" error, also for
+`ps` or `logs`.
+
+| Command | Does |
+|---|---|
+| `up` | starts or updates, waits for the health checks. `up proxy` for one service |
+| `down` / `stop` / `ps` / `logs` / `pull` | as in Compose; `logs pmdb-app` for one service |
+| `check` | validates the configuration without printing it |
+| `test` / `reload` | runs `scripts/test.sh` / `scripts/reload.sh` |
+| `certbot-once` | first certificate, see "Production certificates" |
+
+For any other Compose command (`start`, `exec`, `run`):
+
+```bash
+sops exec-env secrets/prod.enc.yaml 'docker compose start pmdb-app'
+```
+
+**The key.** SOPS reads it from `%AppData%\sops\age\keys.txt` on Windows,
+`~/.config/sops/age/keys.txt` on Linux, or the file named in `SOPS_AGE_KEY_FILE`.
+Keep a copy outside this computer: without it the secrets are lost.
+
+**First time:** `age-keygen -o <key file>`, put the public key
+(`age-keygen -y <key file>`) into `.sops.yaml`, then
+`sops secrets/prod.enc.yaml` and fill in the names of the example.
+
+**Change a secret:** `sops secrets/prod.enc.yaml`, then `scripts/compose.sh up`.
+Compose recreates the services whose values changed. Database passwords also
+need the change in the database (see "pmdb").
+
+**These print values in clear text:** `sops -d`, `docker compose config` run
+through `sops exec-env`, `docker inspect`, `docker exec <container> env`. Anyone
+who can use Docker can read the values.
+
+Commit guard, if you have pre-commit: `pre-commit install`. It rejects files
+under `secrets/` without SOPS metadata.
+
 ## Configuration
 
-All settings are in `.env` (copied from `.env.example`, where each one is explained):
+All plain settings are in `.env` (copied from `.env.example`, where each one is explained):
 
 | Group | Settings |
 |---|---|
@@ -148,7 +195,7 @@ All settings are in `.env` (copied from `.env.example`, where each one is explai
 | Clients | `CLIENT_MAX_BODY_SIZE`, `CLIENT_HEADER_TIMEOUT`, `CLIENT_BODY_TIMEOUT`, `SEND_TIMEOUT`, `KEEPALIVE_TIMEOUT` |
 | Backends | `PROXY_CONNECT_TIMEOUT`, `PROXY_SEND_TIMEOUT`, `PROXY_READ_TIMEOUT` |
 | Client IP | `REAL_IP_MODE` (`off`/`cloudflare`/`test`), `REAL_IP_TEST_TRUSTED` |
-| Certificates | `RELOAD_INTERVAL`, `CERTBOT_VERSION`, `LE_EMAIL`, `LE_STAGING`, `CF_API_TOKEN` |
+| Certificates | `RELOAD_INTERVAL`, `CERTBOT_VERSION`, `LE_EMAIL`, `LE_STAGING` (`CF_API_TOKEN` is a secret) |
 
 How it works: Compose reads `.env` and passes the values to the containers. The
 official nginx image then renders every `*.template` in `proxy/templates/` with
@@ -157,13 +204,13 @@ official nginx image then renders every `*.template` in `proxy/templates/` with
 stay untouched.
 
 Apply changes:
-- edited a template → `scripts/reload.sh` (tests the config first, no downtime)
-- edited `.env` → `docker compose up -d` (recreates containers whose settings changed)
+- edited a template → `scripts/compose.sh reload` (tests the config first, no downtime)
+- edited `.env` or a secret → `scripts/compose.sh up` (recreates containers whose settings changed)
 
 ## Apps
 
 Each real app lives in `apps/<name>/` with its own compose file and env files, and
-is listed under `include:` in the main `compose.yaml`. `docker compose up -d` in
+is listed under `include:` in the main `compose.yaml`. `scripts/compose.sh up` in
 the project folder starts the proxy and all apps.
 
 | Rule | pmdb example |
@@ -175,14 +222,14 @@ the project folder starts the proxy and all apps.
 | The version is one line, `APP_VERSION` in the app's `.env` | image tag and the footer's version |
 | The web service listens on port 8080, no `ports:` | `SERVER_PORT: "8080"`; the proxy reaches it over Docker |
 
-All apps are one Compose project: `docker compose down` stops them all. To work on
-one, name its services: `docker compose logs -f pmdb-app`,
-`docker compose stop pmdb-app pmdb-db`. To remove an app, delete its `include`
-line and run `docker compose up -d --remove-orphans`.
+All apps are one Compose project: `scripts/compose.sh down` stops them all. To work on
+one, name its services: `scripts/compose.sh logs -f pmdb-app`,
+`scripts/compose.sh stop pmdb-app pmdb-db`. To remove an app, delete its `include`
+line and run `scripts/compose.sh up`.
 
 ## Password hashes
 
-The apps' login passwords go into their `.env` files as bcrypt hashes. Make them
+The apps' login passwords go into `secrets/prod.enc.yaml` as bcrypt hashes. Make them
 with `hash-passwords.py` from my `tools` repository (several at once, duplicates
 refused); its README has the details. With the tools installed here
 (`sh ~/dev/git/tools/install.sh`, once per clone), from this folder:
@@ -191,7 +238,8 @@ refused); its README has the details. With the tools installed here
 python .tools/hash-passwords.py
 ```
 
-Paste each hash **with the single quotes** it is printed in (the hash contains `$`).
+Paste each hash into `sops secrets/prod.enc.yaml` in single quotes, as
+`PMDB_APP_PASSWORD_HASH_NORMAL: '...'` (`NAME: value`, not `NAME=value`).
 
 ## pmdb
 
@@ -202,7 +250,7 @@ creates or deletes it. On a new machine create it once with
 
 | File (git-ignored) | Contents |
 |---|---|
-| `apps/pmdb/.env` | all pmdb settings: `APP_VERSION`, `POSTGRES_*`, password hashes (in single quotes), ranking secret, TMDB key |
+| `apps/pmdb/.env` | plain pmdb settings: `APP_VERSION`, `POSTGRES_DB`, `POSTGRES_USER` |
 
 In the source folder, `docker compose up` runs only its demo, which has its own
 containers and never touches this data.
@@ -211,11 +259,11 @@ containers and never touches this data.
 1. Release it in the pmdb source folder (from a clean `develop`, Git Bash):
    `sh scripts/release.sh all 1.4.0`. It tags, builds and pushes the image.
 2. Back up (below).
-3. Set `APP_VERSION=1.4.0` in `apps/pmdb/.env`, then `docker compose up -d`
+3. Set `APP_VERSION=1.4.0` in `apps/pmdb/.env`, then `scripts/compose.sh up`
    here. Compose pulls the image; the footer shows `v1.4.0`.
 
 The app may migrate the database on start. Going back means setting the older
-number and `docker compose up -d`; after a migration it can also require
+number and `scripts/compose.sh up`; after a migration it can also require
 restoring the backup. A footer that follows `APP_VERSION` needs a release made
 after this change: older images show the version built into them.
 
@@ -233,8 +281,8 @@ Postgres reads them only for an empty volume.
 docker exec -it pmdb-db sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB'
 ```
 Type `\password`, enter the new one twice, then `\q`. Put the same value into
-`apps/pmdb/.env` (letters and digits only), then run
-`docker compose up -d`. If you also run pmdb from source, update its `.env` files.
+`secrets/prod.enc.yaml` as `PMDB_POSTGRES_PASSWORD` (letters and digits only),
+then run `scripts/compose.sh up`. If you also run pmdb from source, update its `.env` files.
 
 ## budget
 
@@ -248,31 +296,33 @@ database in memory.
 
 | File (git-ignored) | Contents |
 |---|---|
-| `apps/budget/.env` | all budget settings, handed to the backend: `APP_VERSION`, `POSTGRES_*`, `APP_PASSWORD_HASH` (in single quotes) |
+| `apps/budget/.env` | plain budget settings: `APP_VERSION`, `POSTGRES_DB`, `POSTGRES_USER` |
 
 **New version**
 1. Release it in the budget source folder (from a clean `develop`, Git Bash):
    `sh scripts/release.sh all 3.1.0`. It tags, builds and pushes both images.
 2. Back up (below).
-3. Set `APP_VERSION=3.1.0` in `apps/budget/.env`, then `docker compose up -d`
+3. Set `APP_VERSION=3.1.0` in `apps/budget/.env`, then `scripts/compose.sh up`
    here. The footer shows `v3.1.0`.
 
 The backend may migrate the database on start. Going back means setting the older
-number and `docker compose up -d`; after a migration, restore the backup too.
+number and `scripts/compose.sh up`; after a migration, restore the backup too.
 
 **Login** (from 2.0.0): one password, no user name. The setting is its bcrypt
-hash; create the line for `apps/budget/.env` with (it asks for the password
+hash; create it with (it asks for the password
 twice, at least 12 characters):
 
 ```powershell
 docker run --rm -it ghcr.io/melonaris/budget-planner-backend:3.0.0 hash-password
 ```
 
-Keep the single quotes it prints: the hash contains `$` characters. The frontend
+Put the hash into `secrets/prod.enc.yaml` as `BUDGET_APP_PASSWORD_HASH: '...'`
+(single quotes, no `APP_PASSWORD_HASH=`). The frontend
 accepts the client's address only from `PROXY_SUBNET` (`TRUSTED_PROXY` in
 `apps/budget/compose.yaml`), so the app's login limit counts per visitor.
 
-**Upgrade to 3.0.0** (from 1.x or 2.0.0). 3.0.0 removes the users from the
+**Upgrade to 3.0.0** (from 1.x or 2.0.0; written for the setup before
+`secrets/prod.enc.yaml`, so upgrade first, then move the secrets). 3.0.0 removes the users from the
 database, so **going back needs the backup made just before**.
 1. The database must hold one user at most, or 3.0.0 does not start (it changes
    nothing then):
@@ -283,10 +333,10 @@ database, so **going back needs the backup made just before**.
 3. In `apps/budget/.env` set `APP_VERSION=3.0.0`. Coming from 1.x, also add
    `APP_PASSWORD_HASH` and remove `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD`
    (note their values for a way back).
-4. `docker compose up -d`. The data stays.
+4. `scripts/compose.sh up`. The data stays.
 
 **Back from 3.0.0:** `docker stop budget-backend`, restore the backup (below,
-without the last line), set the old `APP_VERSION`, then `docker compose up -d`.
+without the last line), set the old `APP_VERSION`, then `scripts/compose.sh up`.
 Don't `docker start budget-backend` in between: it would migrate the restored
 database again. What was entered after the upgrade is lost. For 1.x also add
 `SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"` to `budget-backend` →
@@ -301,7 +351,7 @@ docker start budget-backend
 ```
 
 **Change the database password:** as for pmdb, with container `budget-db` and
-`apps/budget/.env`.
+`BUDGET_POSTGRES_PASSWORD`.
 
 ### First start (once)
 
@@ -318,18 +368,19 @@ of the former stack in the budget source folder is not taken over.
    `personal-budget-planning_db-data` stays, unused. **Don't add `-v`** if you
    want to keep that old data.
    ```bash
-   docker compose -p personal-budget-planning down
+   sops exec-env secrets/prod.enc.yaml 'docker compose -p personal-budget-planning down'
    ```
 2. **Settings** in this folder:
-   - `apps/budget/.env` (from `.env.example`): `APP_VERSION`, `POSTGRES_*` with a
-     password of your choice, and `APP_PASSWORD_HASH` for your login (see
-     "Login" above).
+   - `apps/budget/.env` (from `.env.example`): `APP_VERSION`, `POSTGRES_DB`,
+     `POSTGRES_USER`.
+   - `secrets/prod.enc.yaml`: `BUDGET_POSTGRES_PASSWORD` of your choice and
+     `BUDGET_APP_PASSWORD_HASH` for your login (see "Login" above).
    - `.env`: `BUDGET_HOST=budget.schwiede.com`.
    - hosts file: `127.255.255.254 budget.schwiede.com` (`INGRESS_IP`).
    - `docker login ghcr.io`, if not done yet. The existing local certificate
      (`*.schwiede.com`) already covers the new name.
 3. **Create the data volume and start:** `docker volume create budget-pgdata`,
-   then `docker compose up -d`. The proxy is recreated, so the other sites
+   then `scripts/compose.sh up`. The proxy is recreated, so the other sites
    are away for a few seconds.
 4. **Check** <https://budget.schwiede.com>: log in with the password of step 2;
    the footer shows the version.
@@ -375,7 +426,7 @@ services:
 - The variable prefix must match the site name (`daily-digest` → `DAILY_DIGEST_`),
   because the scripts find sites that way.
 
-Then run `docker compose up -d` and commit, e.g. `feat: add photos service`.
+Then run `scripts/compose.sh up` and commit, e.g. `feat: add photos service`.
 
 Services on a shared network reach each other by name, without the proxy, TLS or
 rate limits. Unknown or removed hosts are refused automatically. A stopped site
@@ -385,10 +436,10 @@ returns 502 and does not stop nginx.
 
 | What changes | Edit | Then |
 |---|---|---|
-| A site's host name | `<NAME>_HOST` in `.env` | `docker compose up -d`, update the hosts file |
-| The address on this machine (all sites) | `INGRESS_IP` in `.env` | `docker compose up -d`, update the hosts file |
-| The domain | `DOMAIN` and every `<NAME>_HOST` in `.env` | `scripts/gen-local-certs.sh --new-ca`, import the new CA, `docker compose up -d`, update the hosts file |
-| A service's name | its block in `compose.yaml`, the variable prefix (`.env`, `compose.yaml`) and its `conf.d` file | `docker compose up -d --remove-orphans`, update the hosts file if the host changed |
+| A site's host name | `<NAME>_HOST` in `.env` | `scripts/compose.sh up`, update the hosts file |
+| The address on this machine (all sites) | `INGRESS_IP` in `.env` | `scripts/compose.sh up`, update the hosts file |
+| The domain | `DOMAIN` and every `<NAME>_HOST` in `.env` | `scripts/gen-local-certs.sh --new-ca`, import the new CA, `scripts/compose.sh up`, update the hosts file |
+| A service's name | its block in `compose.yaml`, the variable prefix (`.env`, `compose.yaml`) and its `conf.d` file | `scripts/compose.sh up`, update the hosts file if the host changed |
 
 - Keep `.env.example` in step with `.env` (without secrets), so the change is
   versioned.
@@ -451,7 +502,7 @@ Each client IP gets a "bucket" (nginx `limit_req`, leaky bucket):
 | `CONN_LIMIT_PER_IP` | `10` | open connections (HTTP/1.1) or in-flight requests (HTTP/2) per IP |
 
 Everything beyond the limit gets **HTTP 429 Too Many Requests** and is logged as
-a warning (`docker compose logs proxy`). The defaults are sized for a single user:
+a warning (`scripts/compose.sh logs proxy`). The defaults are sized for a single user:
 a browser loading one page can fire 10+ requests at once, which the burst
 absorbs. Raise them if you see 429s during normal use; lower them for public sites.
 
@@ -488,9 +539,9 @@ the Docker network (`REAL_IP_TEST_TRUSTED`), and `scripts/test.sh` sends a reque
 from that address with a fake visitor IP:
 
 ```bash
-REAL_IP_MODE=test docker compose up -d proxy
-scripts/test.sh        # check 7 now includes the trusted-proxy test
-docker compose up -d proxy   # back to the .env value
+REAL_IP_MODE=test scripts/compose.sh up proxy
+scripts/compose.sh test        # check 7 now includes the trusted-proxy test
+scripts/compose.sh up proxy    # back to the .env value
 ```
 
 ## Production certificates (Let's Encrypt)
@@ -503,14 +554,15 @@ profile `prod`.
 
 1. You must own the domain. With its DNS at Cloudflare, create an API token:
    *My Profile → API Tokens → Create Token → "Edit zone DNS"*, limited to your zone.
-2. In `.env`: `DOMAIN` and the `*_HOST` values, `CF_API_TOKEN=…`, optionally
-   `LE_EMAIL`, keep `LE_STAGING=1` for the first try.
+2. In `.env`: `DOMAIN` and the `*_HOST` values, optionally `LE_EMAIL`, keep
+   `LE_STAGING=1` for the first try. `CF_API_TOKEN` goes into
+   `secrets/prod.enc.yaml`.
 3. Get the certificate (first time; this accepts the Let's Encrypt terms of service):
-   `docker compose --profile prod run --rm certbot once`
+   `scripts/compose.sh certbot-once`
 4. Point nginx at it in `.env`:
    `SSL_CERT=/etc/letsencrypt/live/example.com/fullchain.pem`,
    `SSL_KEY=/etc/letsencrypt/live/example.com/privkey.pem`
-5. Start: `docker compose --profile prod up -d`. certbot then checks for renewal
+5. Set `COMPOSE_PROFILES=prod` in `.env`, then `scripts/compose.sh up`. certbot then checks for renewal
    every 12 h, and nginx reloads every `RELOAD_INTERVAL` to pick up new certificates.
 6. Staging works → set `LE_STAGING=0`, delete `letsencrypt/`, repeat step 3, restart.
 
@@ -519,13 +571,13 @@ Alternative when every host is proxied by Cloudflare (orange cloud): a free
 into `certs/`. No renewal at all, but it doesn't work for direct (grey cloud) access.
 
 > Not verified here: the production path needs a real domain and token, so it
-> was only checked for syntax (`docker compose --profile prod config`, `sh -n`).
+> was only checked for syntax (`docker compose --profile prod config --quiet`, `sh -n`).
 
 ## Testing
 
 ```bash
-scripts/test.sh
-LOAD_REQUESTS=100 scripts/test.sh
+scripts/compose.sh test
+LOAD_REQUESTS=100 scripts/compose.sh test
 ```
 
 Checks: every site on the published address of this machine, the HTTPS redirect per site (or plain HTTP routing if the redirect is commented out), HTTPS
@@ -548,13 +600,13 @@ the local CA publishes no revocation list).
 curl -i --resolve movies.schwiede.com:80:127.255.255.254 http://movies.schwiede.com/      # 301 to https
 curl -i --cacert certs/local-ca.crt --ssl-no-revoke --resolve movies.schwiede.com:443:127.255.255.254 https://movies.schwiede.com/      # 200, the pmdb page
 curl -i --resolve unknown.schwiede.com:80:127.255.255.254 http://unknown.schwiede.com/    # "Empty reply": refused
-docker compose stop pmdb-app
+sops exec-env secrets/prod.enc.yaml 'docker compose stop pmdb-app'
 sleep 12      # nginx caches DNS for 10s
 curl -i --cacert certs/local-ca.crt --ssl-no-revoke --resolve movies.schwiede.com:443:127.255.255.254 https://movies.schwiede.com/      # 502, proxy still up
-docker compose start pmdb-app
+sops exec-env secrets/prod.enc.yaml 'docker compose start pmdb-app'
 ```
 
-Validate the config alone: `docker compose run --rm --no-deps proxy nginx -t`
+Validate the config alone: `sops exec-env secrets/prod.enc.yaml 'docker compose run --rm --no-deps proxy nginx -t'`
 
 ## Troubleshooting
 
@@ -583,7 +635,8 @@ templates and scripts, the placeholder, `.env.example` (no secrets),
 
 | Ignored | Why |
 |---|---|
-| `.env`, `.env.*`, `*.env` (not the `.example` files) | your local settings and the Cloudflare API token |
+| `.env`, `.env.*`, `*.env` (not the `.example` files) | your local settings |
+| `secrets/*` except `prod.enc.yaml` and the example | nothing unencrypted belongs there |
 | `certs/*`, `*.pem`, `*.key`, `*.crt` | private keys; a leaked CA key lets anyone fake your local sites |
 | `letsencrypt/`, `certbot/` | Let's Encrypt account key and issued certificates |
 | `*.htpasswd` | password hashes |
@@ -595,7 +648,8 @@ Rules:
 - Before committing, check no secrets are staged:
   `git ls-files | grep -E '\.(pem|key|crt)$|\.env$|htpasswd'` must print nothing.
 - Tag working states: `git tag v0.1.0`.
-- New settings go into `.env.example` with a safe placeholder.
+- New settings go into `.env.example` with a safe placeholder, new secrets into
+  `secrets/prod.example.yaml` and under `environment:` of the service.
 
 ## Going public later — checklist
 
@@ -618,5 +672,5 @@ Rules:
 - [ ] Every site without its own login has basic auth (or stays internal)
 - [ ] Optional hardening when needed: IP allow/deny lists, geo-blocking,
       user-agent blocking, fail2ban reading the proxy's 429/444 log lines
-- [ ] Backups of `.env` and `letsencrypt/` stored safely (not in git)
+- [ ] Backups of `.env`, the age key and `letsencrypt/` stored safely (not in git)
 - [ ] Image versions in `.env` updated regularly (`NGINX_VERSION`, `CERTBOT_VERSION`)

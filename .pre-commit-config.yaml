@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: check-no-plaintext
+        name: secrets/ files must be SOPS-encrypted
+        entry: bash scripts/check-no-plaintext.sh
+        language: system
+        files: ^secrets/
+        pass_filenames: false

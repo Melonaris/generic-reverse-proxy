@@ -5,9 +5,9 @@
 # requests), because containers can't reach loopback-only published ports.
 # TLS is verified against certs/local-ca.crt. No hosts file needed.
 #
-# Usage: scripts/test.sh                (stack must run: docker compose up -d)
+# Usage: scripts/compose.sh test        (stack must run: scripts/compose.sh up)
 # For the trusted-proxy check, run the proxy in test mode first:
-#   REAL_IP_MODE=test docker compose up -d proxy    (back: docker compose up -d proxy)
+#   REAL_IP_MODE=test scripts/compose.sh up proxy   (back: scripts/compose.sh up proxy)
 #
 # Sites are read from .env (<NAME>_HOST). Placeholder sites get content, client IP
 # and stop/start checks. Real apps are only expected to answer, are never stopped,
@@ -15,6 +15,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1
+
+docker compose config --quiet || { echo "Run it as: scripts/compose.sh test" >&2; exit 1; }
 
 env_get() { grep -E "^$1=" .env | cut -d= -f2- | tr -d '\r"'; }
 DOMAIN=$(env_get DOMAIN)

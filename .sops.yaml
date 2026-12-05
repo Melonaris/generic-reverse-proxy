@@ -1,0 +1,7 @@
+# Recipients are age PUBLIC keys (safe to commit). Replace the placeholder with
+# yours:  age-keygen -y <your key file>
+# Several keys are separated by commas. After changing them:
+#   sops updatekeys secrets/prod.enc.yaml
+creation_rules:
+  - path_regex: secrets[\\/]prod\.enc\.yaml$
+    age: age1REPLACE_WITH_YOUR_PUBLIC_KEY

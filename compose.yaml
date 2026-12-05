@@ -1,4 +1,5 @@
-# All settings come from .env (copy .env.example to .env first).
+# Settings come from .env (copy .env.example to .env first), secrets from
+# secrets/prod.enc.yaml: start with scripts/compose.sh or .ps1.
 name: reverse-proxy
 
 # One folder per app under apps/, each with its own compose file and env files.
@@ -83,7 +84,7 @@ services:
     networks: [proxy]
 
   # Production only: Let's Encrypt wildcard certificate via Cloudflare DNS.
-  # Not started locally. First run:  docker compose --profile prod run --rm certbot once
+  # Not started locally. First run:  scripts/compose.sh certbot-once
   certbot:
     image: certbot/dns-cloudflare:${CERTBOT_VERSION:?}
     profiles: [prod]
