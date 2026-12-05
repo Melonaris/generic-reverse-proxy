@@ -1,8 +1,8 @@
 # generic-reverse-proxy
 
 One nginx entry point on ports 80/443 that routes requests to Docker services by
-hostname (`movies.schwiede.com` → pmdb app, `daily-digest.schwiede.com`
-→ `daily-digest` container). Only nginx publishes ports: the sites are reached
+hostname (`movies.schwiede.com` → pmdb app, `budget.schwiede.com` → budget
+planner, `daily-digest.schwiede.com` → `daily-digest` container). Only nginx publishes ports: the sites are reached
 over the Docker network and open nothing on your machine. The proxy listens only
 on one loopback address per site, so `127.0.0.1` stays free for other work:
 
@@ -10,19 +10,20 @@ on one loopback address per site, so `127.0.0.1` stays free for other work:
 |---|---|
 | `movies.schwiede.com` | `127.255.255.254` |
 | `daily-digest.schwiede.com` | `127.255.255.253` |
+| `budget.schwiede.com` | `127.255.255.252` |
 
 For now `daily-digest` runs directly on Windows and listens on its address
 itself, so its two `ports` lines in `compose.yaml` are commented out.
 
 Features:
 - **Routing:** host-based routing over a shared Docker network.
-- **TLS:** HTTPS with HTTP/2. The HTTP → HTTPS redirect is prepared but switched off for now ([TODO.md](TODO.md)).
+- **TLS:** HTTPS with HTTP/2. Plain HTTP is redirected to HTTPS for every site nginx serves.
 - **Start order:** sites start only after the proxy is healthy.
 - **Rate limits:** per-IP requests/second, burst and concurrent connections, with a stricter limit on `/login`. Over the limit you get HTTP 429.
 - **Basic protection:** unknown hosts are refused, slow clients time out, uploads are size-limited, and the nginx version is hidden.
 - **Configuration:** every address, port and limit is set in one file (`.env`), which Compose and the nginx templates read. The hosts file is the exception.
 - **Local and production:** a trusted local CA for warning-free local HTTPS, and Let's Encrypt wildcard certificates for production.
-- **Apps:** each app has its own folder under `apps/`. `movies` is the pmdb app with its database; `daily-digest` is served outside Docker until it is migrated; its placeholder is deactivated ([TODO.md](TODO.md)).
+- **Apps:** each app has its own folder under `apps/`. `movies` is the pmdb app with its database; `budget` is the budget planner (frontend, backend, database); `daily-digest` is served outside Docker until it is migrated; its placeholder is deactivated ([TODO.md](TODO.md)).
 
 ## Requirements
 
@@ -33,31 +34,33 @@ Features:
 | nginx | ≥ 1.19.4 | `ssl_reject_handshake` for unknown hosts |
 | bash | Git Bash on Windows | scripts in `scripts/` |
 | OpenSSL | 3.x | `gen-local-certs.sh` (ships with Git Bash) |
+| ghcr.io login | `read:packages` | the app images are private: `docker login ghcr.io` once |
 
 ## Quick start (local)
 
 ```bash
 cp .env.example .env                 # host names, addresses, ports, limits
 cp apps/pmdb/.env.example apps/pmdb/.env           # fill in, see "pmdb"
+cp apps/budget/.env.example apps/budget/.env       # fill in, see "budget"
 scripts/gen-local-certs.sh           # local CA + *.schwiede.com certificate
-docker compose up -d --build         # proxy, pmdb app and database
+docker compose up -d                 # proxy, apps and databases; only pulls, never builds
 scripts/test.sh                      # end-to-end checks (takes a few minutes)
 ```
 
-The certificate step is needed even for HTTP, because nginx loads the certificate
-at start.
+nginx loads the certificate at start, so create it before the first start.
 
 Then, to use it in a browser:
 1. **Add hosts entries**: `scripts/hosts-entries.sh` prints the lines; paste them
    into `C:\Windows\System32\drivers\etc\hosts` (as admin) or `/etc/hosts`.
-2. Open <https://movies.schwiede.com> after trusting the local CA (below). pmdb's
-   login needs HTTPS: its cookie is not kept on plain HTTP.
+2. **Trust the local CA** (below), otherwise the browser warns about the
+   certificate.
+3. Open <https://movies.schwiede.com>. `http://` addresses redirect there.
 
 While those hosts entries exist, this computer reaches your local setup instead
 of any real site with these names.
 
-The pmdb image must exist and the volume `pmdb-pgdata` too (see "pmdb").
-The remaining HTTPS steps are in [TODO.md](TODO.md).
+The app images must be published and the two data volumes must exist (see "pmdb"
+and "budget").
 
 Stop with `docker compose down`.
 
@@ -90,12 +93,12 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 .
 ├── compose.yaml                  proxy, placeholders, certbot, network, app includes
 ├── apps/
-│   └── pmdb/                     compose.yaml, .env.example
-├── TODO.md                       open tasks (local HTTPS)
+│   ├── pmdb/                     compose.yaml, .env.example
+│   └── budget/                   compose.yaml, .env.example
+├── TODO.md                       open tasks
 ├── .env.example                  every setting, documented; copy to .env (git-ignored)
 ├── proxy/
-│   ├── Dockerfile                official nginx image + 2 small startup scripts
-│   ├── entrypoint/
+│   ├── entrypoint/               startup scripts, mounted into the official nginx image
 │   │   ├── 18-clean-rendered.sh  removes stale rendered configs before rendering
 │   │   └── 40-periodic-reload.sh reloads nginx every RELOAD_INTERVAL (cert renewals)
 │   └── templates/                rendered into /etc/nginx at start (${VARS} from .env)
@@ -103,10 +106,11 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 │       ├── conf.d/
 │       │   ├── 00-default.conf.template    catch-all (refuses unknown hosts), health check
 │       │   ├── movies.conf.template        one file per site
+│       │   ├── budget.conf.template
 │       │   └── daily-digest.conf.template
 │       └── snippets/
 │           ├── ssl.conf.template             certificate, protocols, HSTS
-│           ├── https-redirect.conf.template  HTTP → HTTPS (commented out)
+│           ├── https-redirect.conf.template  HTTP → HTTPS redirect
 │           ├── limits.conf.template          default per-IP limits
 │           ├── strict-limits.conf.template   stricter limit (login, auth)
 │           ├── proxy.conf.template           proxy headers, websockets, timeouts
@@ -162,7 +166,8 @@ the project folder starts the proxy and all apps.
 | Prefix every service, network and volume with the app name | `pmdb-app`, `pmdb-db`, `pmdb-pgdata` |
 | Databases only on the app's private network | network `pmdb` |
 | Only the web service joins `proxy`, with the site's name as alias | alias `movies` |
-| Name an image, don't build it here | `pmdb-app:${PMDB_VERSION}` |
+| Name a published image, never build it here | `ghcr.io/melonaris/pmdb-app:${APP_VERSION}` |
+| The version is one line, `APP_VERSION` in the app's `.env` | image tag and the footer's version |
 | No `ports:` | the proxy reaches the app over Docker |
 
 All apps are one Compose project: `docker compose down` stops them all. To work on
@@ -179,18 +184,22 @@ creates or deletes it. On a new machine create it once with
 
 | File (git-ignored) | Contents |
 |---|---|
-| `apps/pmdb/.env` | all pmdb settings: `PMDB_VERSION`, `POSTGRES_*`, password hashes (in single quotes), ranking secret, TMDB key |
+| `apps/pmdb/.env` | all pmdb settings: `APP_VERSION`, `POSTGRES_*`, password hashes (in single quotes), ranking secret, TMDB key |
 
-**Don't run the source project's own `docker compose up` for `db` or `app`:** it
-uses the same container names and the same data volume.
+In the source folder, `docker compose up` runs only its demo, which has its own
+containers and never touches this data.
 
 **New version**
-1. Back up (below).
-2. In the pmdb source folder: `docker build -t pmdb-app:1.0.1 .`
-3. Set `PMDB_VERSION=1.0.1` in `apps/pmdb/.env`, then `docker compose up -d`.
+1. Release it in the pmdb source folder (from a clean `develop`, Git Bash):
+   `sh scripts/release.sh all 1.4.0`. It tags, builds and pushes the image.
+2. Back up (below).
+3. Set `APP_VERSION=1.4.0` in `apps/pmdb/.env`, then `docker compose up -d`
+   here. Compose pulls the image; the footer shows `v1.4.0`.
 
-The app may migrate the database on start. Going back to an older version can then
-require restoring the backup.
+The app may migrate the database on start. Going back means setting the older
+number and `docker compose up -d`; after a migration it can also require
+restoring the backup. A footer that follows `APP_VERSION` needs a release made
+after this change: older images show the version built into them.
 
 **Backup and restore** (Git Bash, in the pmdb source folder)
 ```bash
@@ -209,18 +218,83 @@ Type `\password`, enter the new one twice, then `\q`. Put the same value into
 `apps/pmdb/.env` (letters and digits only), then run
 `docker compose up -d`. If you also run pmdb from source, update its `.env` files.
 
+## budget
+
+Source and images come from the separate `personal-budget-planning` project:
+`budget-planner-frontend` (nginx with the Angular app; passes `/api` to the
+backend) and `budget-planner-backend`, always the same version. The data is in
+the volume `budget-pgdata`, which is declared `external`: Compose never creates or
+deletes it. Create it once, before the first start, with
+`docker volume create budget-pgdata`. It is production's own; the demo in the source folder keeps its
+database in memory.
+
+| File (git-ignored) | Contents |
+|---|---|
+| `apps/budget/.env` | all budget settings, handed to the backend: `APP_VERSION`, `POSTGRES_*`, `APP_ADMIN_USERNAME` / `APP_ADMIN_PASSWORD` (first login only) |
+
+**New version**
+1. Release it in the budget source folder (from a clean `develop`, Git Bash):
+   `sh scripts/release.sh all 1.1.0`. It tags, builds and pushes both images.
+2. Back up (below).
+3. Set `APP_VERSION=1.1.0` in `apps/budget/.env`, then `docker compose up -d`
+   here. The footer shows `v1.1.0`.
+
+The backend may migrate the database on start. Going back means setting the older
+number and `docker compose up -d`; after a migration, restore the backup too.
+
+**Backup and restore** (Git Bash, in the budget source folder)
+```bash
+scripts/backup.sh                                  # writes backups/budget-<time>.dump
+docker stop budget-backend                         # restore refuses while the backend runs
+scripts/restore.sh backups/budget-<time>.dump      # replaces the whole database
+docker start budget-backend
+```
+
+**Change the database password:** as for pmdb, with container `budget-db` and
+`apps/budget/.env`.
+
+### First start (once)
+
+Publish the first release before you start. The database starts **empty**; data
+of the former stack in the budget source folder is not taken over.
+
+> Once this folder holds the budget files, the proxy from before them cannot
+> restart (it lacks the `BUDGET_*` values the new site file needs) until step 3
+> has recreated it. Check out these files only when you are ready to do this.
+
+1. **Remove the former stack's containers**, if they are still there. Its volume
+   `personal-budget-planning_db-data` stays, unused. **Don't add `-v`** if you
+   want to keep that old data.
+   ```bash
+   docker compose -p personal-budget-planning down
+   ```
+2. **Settings** in this folder:
+   - `apps/budget/.env` (from `.env.example`): `APP_VERSION`, `POSTGRES_*` with a
+     password of your choice, and `APP_ADMIN_USERNAME` / `APP_ADMIN_PASSWORD`
+     (at least 12 characters) for your login.
+   - `.env`: `BUDGET_HOST=budget.schwiede.com`, `BUDGET_IP=127.255.255.252`,
+     `BUDGET_PORT=8743`.
+   - hosts file: `127.255.255.252 budget.schwiede.com`.
+   - `docker login ghcr.io`, if not done yet. The existing local certificate
+     (`*.schwiede.com`) already covers the new name.
+3. **Create the data volume and start:** `docker volume create budget-pgdata`,
+   then `docker compose up -d`. The proxy is recreated, so the other sites
+   are away for a few seconds.
+4. **Check** <https://budget.schwiede.com>: log in with the user of step 2; the
+   footer shows the version.
+
 ## Add a service
 
-Example: a `photos` app on port 8743.
+Example: a `photos` app on port 8744.
 
 | File | What to add |
 |---|---|
-| `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com`, `PHOTOS_IP=127.255.255.252`, `PHOTOS_PORT=8743` |
+| `.env` and `.env.example` | `PHOTOS_HOST=photos.schwiede.com`, `PHOTOS_IP=127.255.255.251`, `PHOTOS_PORT=8744` |
 | `compose.yaml`, `proxy` → `environment` | `PHOTOS_HOST: ${PHOTOS_HOST:?}` and `PHOTOS_PORT: ${PHOTOS_PORT:?}` |
 | `compose.yaml`, `proxy` ports | `"${PHOTOS_IP:?}:${HTTP_PORT:?}:80"` and `"${PHOTOS_IP:?}:${HTTPS_PORT:?}:443"` |
 | `proxy/templates/conf.d/photos.conf.template` | a copy of `movies.conf.template`; replace `movies` with `photos` and `MOVIES_` with `PHOTOS_`, adjust the login path |
 | `apps/photos/compose.yaml` and `include:` | the app (below), or a placeholder block in `compose.yaml` |
-| hosts file | `127.255.255.252 photos.schwiede.com` |
+| hosts file | `127.255.255.251 photos.schwiede.com` |
 
 A site can also share an existing address: set its `_IP` to that address and skip
 the `ports` lines (the same address can't be listed twice).
@@ -229,7 +303,7 @@ the `ports` lines (the same address can't be listed twice).
 # apps/photos/compose.yaml
 services:
   photos-app:
-    image: photos:1.0.0
+    image: ghcr.io/melonaris/photos:${APP_VERSION:?set it in apps/photos/.env}
     restart: unless-stopped
     depends_on:                    # start only after the proxy is healthy
       proxy:
@@ -327,7 +401,7 @@ Each client IP gets a "bucket" (nginx `limit_req`, leaky bucket):
 |---|---|---|
 | `RATE_LIMIT` | `10r/s` | sustained rate per IP |
 | `RATE_LIMIT_BURST` | `20` | extra requests allowed at once; served without delay (`nodelay`) |
-| `STRICT_RATE_LIMIT` | `1r/s` | login: `/api/auth/login` (pmdb), `/login` and `/api/auth` (daily-digest) |
+| `STRICT_RATE_LIMIT` | `1r/s` | login: `/api/auth/login` (pmdb, budget), `/login` and `/api/auth` (daily-digest) |
 | `STRICT_RATE_LIMIT_BURST` | `3` | so 4 quick login attempts pass, then 429 |
 | `CONN_LIMIT_PER_IP` | `10` | open connections (HTTP/1.1) or in-flight requests (HTTP/2) per IP |
 
@@ -409,7 +483,7 @@ scripts/test.sh
 LOAD_REQUESTS=100 scripts/test.sh
 ```
 
-Checks: each published address on this machine, HTTP routing per site (or the HTTPS redirect once it is enabled), HTTPS
+Checks: each published address on this machine, the HTTPS redirect per site (or plain HTTP routing if the redirect is commented out), HTTPS
 routing + HTTP/2 per site, refused unknown hosts (HTTP and HTTPS) and bare IPs,
 hidden version and HSTS, the 200/429 split under load and the strict login limit.
 TLS is verified against `certs/local-ca.crt` (no `-k`).
@@ -420,16 +494,18 @@ passwords (the login limit is checked with plain GET requests).
 
 ### Test by hand with curl
 
-nginx picks the site by the `Host` header, which a browser takes from the URL.
-curl can send that header itself, so you can test without touching the hosts file:
-connect to a site address and say which site you want (PowerShell: `curl.exe`).
+nginx picks the site by the host name, which a browser takes from the URL. curl's
+`--resolve` supplies the address for a name, so you can test without touching the
+hosts file (PowerShell: `curl.exe`; `--ssl-no-revoke` is needed on Windows because
+the local CA publishes no revocation list).
 
 ```bash
-curl -i -H "Host: movies.schwiede.com"  http://127.255.255.254/   # 200, the pmdb page
-curl -i -H "Host: unknown.schwiede.com" http://127.255.255.254/   # "Empty reply": refused
+curl -i --resolve movies.schwiede.com:80:127.255.255.254 http://movies.schwiede.com/      # 301 to https
+curl -i --cacert certs/local-ca.crt --ssl-no-revoke --resolve movies.schwiede.com:443:127.255.255.254 https://movies.schwiede.com/      # 200, the pmdb page
+curl -i --resolve unknown.schwiede.com:80:127.255.255.254 http://unknown.schwiede.com/    # "Empty reply": refused
 docker compose stop pmdb-app
-sleep 12                                                          # nginx caches DNS for 10s
-curl -i -H "Host: movies.schwiede.com"  http://127.255.255.254/   # 502, proxy still up
+sleep 12      # nginx caches DNS for 10s
+curl -i --cacert certs/local-ca.crt --ssl-no-revoke --resolve movies.schwiede.com:443:127.255.255.254 https://movies.schwiede.com/      # 502, proxy still up
 docker compose start pmdb-app
 ```
 

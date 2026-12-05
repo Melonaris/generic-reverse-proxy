@@ -5,6 +5,7 @@ name: reverse-proxy
 # Remove a line (and run "docker compose up -d --remove-orphans") to drop an app.
 include:
   - apps/pmdb/compose.yaml
+  - apps/budget/compose.yaml
 
 # Shared settings for the placeholder sites: plain nginx, internal only.
 x-placeholder: &placeholder
@@ -22,11 +23,8 @@ x-placeholder: &placeholder
 services:
   # The single entry point. The only container that publishes ports.
   proxy:
-    build:
-      context: ./proxy
-      args:
-        NGINX_VERSION: ${NGINX_VERSION}
-    image: reverse-proxy-nginx:${NGINX_VERSION}
+    # The official image as it is: "docker compose up" only pulls, nothing is built here.
+    image: nginx:${NGINX_VERSION:?set NGINX_VERSION in .env}-alpine
     restart: unless-stopped
     # "healthy" = nginx answers. Routed services wait for this before starting.
     healthcheck:
@@ -40,12 +38,17 @@ services:
       # One pair per site address. Nothing is opened on 127.0.0.1 or the network.
       - "${MOVIES_IP:?}:${HTTP_PORT:?}:80"
       - "${MOVIES_IP:?}:${HTTPS_PORT:?}:443"
+      - "${BUDGET_IP:?}:${HTTP_PORT:?}:80"
+      - "${BUDGET_IP:?}:${HTTPS_PORT:?}:443"
       # daily-digest runs directly on Windows for now and listens on its address
       # itself, so the proxy must not claim it. Uncomment both lines when
       # daily-digest is added to nginx (and stop the Windows server, see TODO.md).
       # - "${DAILY_DIGEST_IP:?}:${HTTP_PORT:?}:80"
       # - "${DAILY_DIGEST_IP:?}:${HTTPS_PORT:?}:443"
     volumes:
+      # Two small startup scripts, run by the image's entrypoint.
+      - ./proxy/entrypoint/18-clean-rendered.sh:/docker-entrypoint.d/18-clean-rendered.sh:ro
+      - ./proxy/entrypoint/40-periodic-reload.sh:/docker-entrypoint.d/40-periodic-reload.sh:ro
       # Templates are rendered into /etc/nginx at start (official image feature).
       - ./proxy/templates:/etc/nginx/templates:ro
       # Local certificates from scripts/gen-local-certs.sh (git-ignored).
@@ -60,6 +63,8 @@ services:
       # Site addresses from .env, used in proxy/templates/conf.d/.
       MOVIES_HOST: ${MOVIES_HOST:?}
       MOVIES_PORT: ${MOVIES_PORT:?}
+      BUDGET_HOST: ${BUDGET_HOST:?}
+      BUDGET_PORT: ${BUDGET_PORT:?}
       DAILY_DIGEST_HOST: ${DAILY_DIGEST_HOST:?}
       DAILY_DIGEST_PORT: ${DAILY_DIGEST_PORT:?}
       DOMAIN: ${DOMAIN:?}

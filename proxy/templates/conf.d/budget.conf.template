@@ -1,0 +1,28 @@
+# budget (the budget planner, apps/budget/)
+#   public:  ${BUDGET_HOST}
+#   backend: network name "budget", port ${BUDGET_PORT} (Docker network only)
+#   Both values are set in .env.
+server {
+    listen 80;
+    listen 443 ssl;
+    http2  on;
+    server_name ${BUDGET_HOST};
+
+    include /etc/nginx/snippets/https-redirect.conf;
+    include /etc/nginx/snippets/ssl.conf;
+    include /etc/nginx/snippets/limits.conf;
+
+    set $backend budget:${BUDGET_PORT};
+
+    location / {
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://$backend;
+    }
+
+    # Brute-force protection: much lower rate for the login.
+    location = /api/auth/login {
+        include /etc/nginx/snippets/strict-limits.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://$backend;
+    }
+}

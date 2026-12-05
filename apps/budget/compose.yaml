@@ -1,0 +1,81 @@
+# budget: web frontend (nginx), backend and database. Included by the main compose.yaml, so
+# "docker compose up -d" in the project folder starts it together with the proxy.
+# Settings: apps/budget/.env (used by compose and handed to the backend). APP_VERSION there selects both images and is the version the footer shows.
+# The images are built and published by the budget source project (scripts/release.sh), pulled from ghcr.io here.
+
+services:
+  budget-db:
+    image: postgres:17
+    container_name: budget-db      # budget's backup.sh and restore.sh expect this name
+    restart: unless-stopped
+    environment:
+      # Only used when the volume is empty. To change the password of an existing
+      # database, see "budget" in the README.
+      POSTGRES_DB: ${POSTGRES_DB:?set it in apps/budget/.env}
+      POSTGRES_USER: ${POSTGRES_USER:?set it in apps/budget/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in apps/budget/.env}
+      TZ: ${TZ:?set it in the main .env}
+    volumes:
+      - budget-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [budget-db]          # private: only the backend reaches the database
+
+  budget-backend:
+    image: ghcr.io/melonaris/budget-planner-backend:${APP_VERSION:?set it in apps/budget/.env}  # private: docker login ghcr.io
+    container_name: budget-backend
+    restart: unless-stopped
+    depends_on:
+      budget-db:
+        condition: service_healthy
+    env_file: [.env]               # every budget setting reaches the backend (database login, first user)
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://budget-db:5432/${POSTGRES_DB}
+      SERVER_ADDRESS: 0.0.0.0      # inside the container only; nothing is published
+      SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"   # the browser reaches it over HTTPS only
+      TZ: ${TZ:?set it in the main .env}   # month-ends of the savings ledger are booked by this time zone
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    networks: [budget-db, budget]  # budget also gives it the internet access of the tax fetch
+
+  budget-frontend:
+    image: ghcr.io/melonaris/budget-planner-frontend:${APP_VERSION:?set it in apps/budget/.env}
+    container_name: budget-frontend
+    restart: unless-stopped
+    depends_on:
+      budget-backend:
+        condition: service_healthy
+        restart: true              # nginx looks the backend up once, at start
+      proxy:
+        condition: service_healthy
+    environment:
+      APP_VERSION: ${APP_VERSION:?set it in apps/budget/.env}   # served as /version.json for the footer
+      BACKEND_HOST: budget-backend
+      LISTEN_PORT: ${BUDGET_PORT:?set it in the main .env}
+      TZ: ${TZ:?set it in the main .env}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      budget:
+      proxy:
+        aliases: [budget]          # the name nginx forwards to (budget.conf.template)
+
+networks:
+  budget:
+  budget-db:
+
+volumes:
+  budget-pgdata:
+    external: true                 # production's data; compose never creates or removes it
+    name: budget-pgdata

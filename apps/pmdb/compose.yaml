@@ -1,6 +1,7 @@
 # pmdb: web app and database. Included by the main compose.yaml, so
 # "docker compose up -d" in the project folder starts it together with the proxy.
-# Settings: apps/pmdb/.env (used by compose and handed to the app).
+# Settings: apps/pmdb/.env (used by compose and handed to the app). APP_VERSION there selects the image
+# and is the version the footer shows.
 # The image is built and published by the pmdb source project (scripts/release.sh), pulled from ghcr.io here.
 
 services:
@@ -27,7 +28,7 @@ services:
     networks: [pmdb]               # private: the proxy cannot reach the database
 
   pmdb-app:
-    image: ghcr.io/melonaris/pmdb-app:${PMDB_VERSION:?set it in apps/pmdb/.env}  # from the registry (private: docker login ghcr.io)
+    image: ghcr.io/melonaris/pmdb-app:${APP_VERSION:?set it in apps/pmdb/.env}  # from the registry (private: docker login ghcr.io)
     container_name: pmdb-app
     restart: unless-stopped
     depends_on:
@@ -38,6 +39,7 @@ services:
     env_file: [.env]               # every pmdb setting reaches the app
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://pmdb-db:5432/${POSTGRES_DB}
+      APP_VERSION: ${APP_VERSION:?set it in apps/pmdb/.env}   # the footer's version
       SERVER_PORT: ${MOVIES_PORT:?set it in the main .env}
       TZ: ${TZ:?set it in the main .env}
     networks:
