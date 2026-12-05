@@ -65,6 +65,12 @@ services:
       # only the proxy's network may name the client's address (the backend's login rate limit counts per address)
       TRUSTED_PROXY: ${PROXY_SUBNET:?set PROXY_SUBNET in .env}
       TZ: ${TZ:?set it in the main .env}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks:
