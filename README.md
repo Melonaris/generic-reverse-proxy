@@ -38,7 +38,6 @@ Features:
 | nginx | ≥ 1.19.4 | `ssl_reject_handshake` for unknown hosts |
 | bash | Git Bash on Windows | scripts in `scripts/` |
 | OpenSSL | 3.x | `gen-local-certs.sh` (ships with Git Bash) |
-| Python with `bcrypt` | 3.x | `hash-passwords.py` (`python -m pip install bcrypt`) |
 | ghcr.io login | `read:packages` | the app images are private: `docker login ghcr.io` once |
 
 ## Quick start (local)
@@ -127,7 +126,6 @@ After changing `DOMAIN`, run `scripts/gen-local-certs.sh --new-ca` and import ag
 │   ├── reload.sh                 re-render templates, nginx -t, reload
 │   ├── hosts-entries.sh          hosts-file lines for all sites
 │   ├── update-cloudflare-ips.sh  refresh Cloudflare IP ranges
-│   ├── hash-passwords.py         bcrypt hashes for app logins
 │   └── certbot-entrypoint.sh     Let's Encrypt issue + renew loop (prod)
 ├── certs/                        local certs (only .gitkeep is tracked)
 └── letsencrypt/                  created by certbot in prod (git-ignored)
@@ -184,20 +182,15 @@ line and run `docker compose up -d --remove-orphans`.
 
 ## Password hashes
 
-The apps take bcrypt hashes of their login passwords, never the passwords. To
-make several at once:
+The apps' login passwords go into their `.env` files as bcrypt hashes. Make them
+with `hash-passwords.py` from the `release-tools` repository (several at once,
+duplicates refused); its README has the details:
 
 ```bash
-python scripts/hash-passwords.py
+python ~/dev/git/release-tools/hash-passwords.py
 ```
 
-It asks how many passwords you want, then each one twice (hidden). An empty one,
-one over 72 bytes, a typo in the repeat or a password you already entered is
-refused and asked again. Then it prints one hash per line, numbered in the order
-you typed them, e.g. `1: '$2a$10$...'`. Paste each into the app's `.env` **with
-the single quotes** (the hash contains `$`). They are the same kind of hash as the
-apps' own `hash-password` command makes (bcrypt, cost 10). Piped input: the
-number on the first line, then each password and its repeat on one line each.
+Paste each hash **with the single quotes** it is printed in (the hash contains `$`).
 
 ## pmdb
 
