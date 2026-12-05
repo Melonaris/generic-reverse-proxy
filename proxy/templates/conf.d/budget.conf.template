@@ -1,7 +1,7 @@
 # budget (the budget planner, apps/budget/)
 #   public:  ${BUDGET_HOST}
-#   backend: network name "budget", port ${BUDGET_PORT} (Docker network only)
-#   Both values are set in .env.
+#   backend: network name "budget", port 8080 (Docker network only; the same for every app)
+#   The host name is set in .env.
 server {
     listen 80;
     listen 443 ssl;
@@ -12,7 +12,7 @@ server {
     include /etc/nginx/snippets/ssl.conf;
     include /etc/nginx/snippets/limits.conf;
 
-    set $backend budget:${BUDGET_PORT};
+    set $backend budget:8080;
 
     location / {
         include /etc/nginx/snippets/proxy.conf;

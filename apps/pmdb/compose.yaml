@@ -40,7 +40,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://pmdb-db:5432/${POSTGRES_DB}
       APP_VERSION: ${APP_VERSION:?set it in apps/pmdb/.env}   # the footer's version
-      SERVER_PORT: ${MOVIES_PORT:?set it in the main .env}
+      SERVER_PORT: "8080"          # every app listens on 8080 inside Docker (movies.conf.template)
       TZ: ${TZ:?set it in the main .env}
     networks:
       pmdb:

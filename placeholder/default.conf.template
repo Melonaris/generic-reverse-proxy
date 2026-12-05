@@ -1,8 +1,8 @@
 # Placeholder for a site: answers with its own name and what it received.
 # Replace it by giving the service a real image in compose.yaml.
-# ${SERVICE_NAME} and ${PORT} come from compose.yaml (the port is set in .env).
+# ${SERVICE_NAME} comes from compose.yaml. Every app listens on 8080 inside Docker.
 server {
-    listen ${PORT};
+    listen 8080;
     default_type text/plain;
     charset utf-8;
 

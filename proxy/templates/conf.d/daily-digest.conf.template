@@ -1,7 +1,7 @@
 # daily-digest
 #   public:  ${DAILY_DIGEST_HOST}
-#   backend: container "daily-digest", port ${DAILY_DIGEST_PORT} (Docker network only)
-#   Both values are set in .env.
+#   backend: container "daily-digest", port 8080 (Docker network only; the same for every app)
+#   The host name is set in .env.
 server {
     listen 80;
     listen 443 ssl;
@@ -12,7 +12,7 @@ server {
     include /etc/nginx/snippets/ssl.conf;
     include /etc/nginx/snippets/limits.conf;
 
-    set $backend daily-digest:${DAILY_DIGEST_PORT};
+    set $backend daily-digest:8080;
 
     location / {
         include /etc/nginx/snippets/proxy.conf;

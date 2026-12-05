@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end test of the running stack.
-# Check 0 uses this machine's curl against each published site address. All other
+# Check 0 uses this machine's curl against INGRESS_IP, once per site. All other
 # checks use curl in a container on the Docker network (HTTP/2, parallel
 # requests), because containers can't reach loopback-only published ports.
 # TLS is verified against certs/local-ca.crt. No hosts file needed.
@@ -68,10 +68,10 @@ repeat() { # repeat <n> <url>  ->  "-o /dev/null <url>" n times (one -o per URL)
 
 echo "Testing proxy $ADDR, sites: $(echo $SERVICES) (placeholders: $(echo ${PLACEHOLDERS:-none}))"
 
-echo "== 0. Published addresses on this machine"
-HTTP_PORT=$(env_get HTTP_PORT); HTTPS_PORT=$(env_get HTTPS_PORT)
+echo "== 0. Published address on this machine"
+HTTP_PORT=$(env_get HTTP_PORT); HTTPS_PORT=$(env_get HTTPS_PORT); ip=$(env_get INGRESS_IP)
 for s in $SERVICES; do
-  h=$(host_of "$s"); ip=$(env_get "$(tr 'a-z-' 'A-Z_' <<<"$s")_IP")
+  h=$(host_of "$s")
   got=$(curl -s -m 5 -o /dev/null -w '%{http_code}' --resolve "$h:$HTTP_PORT:$ip" "http://$h:$HTTP_PORT/")
   check "http://$h via $ip:$HTTP_PORT" "$got" "^(200|301)$"
   body=$(curl -s -m 5 --cacert certs/local-ca.crt --ssl-no-revoke -w '\n%{http_code}' \
