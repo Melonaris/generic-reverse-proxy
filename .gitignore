@@ -24,6 +24,17 @@ certbot/
 *.htpasswd
 .htpasswd
 
+# Only the encrypted file and the dummy example may live in secrets/.
+secrets/*
+!secrets/prod.enc.yaml
+!secrets/prod.example.yaml
+
+# age keys and decrypted output
+age.txt
+keys.txt
+*.dec
+*.dec.*
+
 # --- OS / editor junk ---------------------------------------------------------
 .DS_Store
 Thumbs.db

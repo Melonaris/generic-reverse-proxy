@@ -1,5 +1,6 @@
 # budget: web frontend (nginx), backend and database. Included by the main compose.yaml, so
 # "docker compose up -d" in the project folder starts it together with the proxy.
+# Secrets: secrets/prod.enc.yaml, so start with scripts/compose.sh or .ps1.
 # Settings: apps/budget/.env (used by compose and handed to the backend). APP_VERSION there selects both images and is the version the footer shows.
 # The images are built and published by the budget source project (scripts/release.sh), pulled from ghcr.io here.
 
@@ -13,7 +14,7 @@ services:
       # database, see "budget" in the README.
       POSTGRES_DB: ${POSTGRES_DB:?set it in apps/budget/.env}
       POSTGRES_USER: ${POSTGRES_USER:?set it in apps/budget/.env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in apps/budget/.env}
+      POSTGRES_PASSWORD: ${BUDGET_POSTGRES_PASSWORD:?missing, see secrets/prod.example.yaml}
       TZ: ${TZ:?set it in the main .env}
     volumes:
       - budget-pgdata:/var/lib/postgresql/data
@@ -31,11 +32,13 @@ services:
     depends_on:
       budget-db:
         condition: service_healthy
-    env_file: [.env]               # every budget setting reaches the backend (database login, first user)
+    env_file: [.env]               # every plain budget setting reaches the backend (database name and user)
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://budget-db:5432/${POSTGRES_DB}
+      # Secrets, from secrets/prod.enc.yaml. Never put them in .env.
+      POSTGRES_PASSWORD: ${BUDGET_POSTGRES_PASSWORD:?missing, see secrets/prod.example.yaml}
+      APP_PASSWORD_HASH: ${BUDGET_APP_PASSWORD_HASH:?missing, see secrets/prod.example.yaml}
       SERVER_ADDRESS: 0.0.0.0      # inside the container only; nothing is published
-      SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"   # the browser reaches it over HTTPS only
       TZ: ${TZ:?set it in the main .env}   # month-ends of the savings ledger are booked by this time zone
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
@@ -63,7 +66,15 @@ services:
       APP_VERSION: ${APP_VERSION:?set it in apps/budget/.env}   # served as /version.json for the footer
       BACKEND_HOST: budget-backend
       LISTEN_PORT: "8080"          # every app listens on 8080 inside Docker (budget.conf.template)
+      # only the proxy's network may name the client's address (the backend's login rate limit counts per address)
+      TRUSTED_PROXY: ${PROXY_SUBNET:?set PROXY_SUBNET in .env}
       TZ: ${TZ:?set it in the main .env}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks:

@@ -4,7 +4,8 @@
 # The config is tested first; on error, the running config stays active.
 #
 # Note: changed .env values only reach the container after
-#   docker compose up -d proxy
+#   scripts/compose.sh up proxy
+# Run this script as: scripts/compose.sh reload
 # (that recreates the proxy, which also renders the templates).
 set -euo pipefail
 cd "$(dirname "$0")/.."
