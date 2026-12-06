@@ -257,10 +257,10 @@ containers and never touches this data.
 
 **New version**
 1. Release it in the pmdb source folder (from a clean `develop`, Git Bash):
-   `sh scripts/release.sh all 1.4.0`. It tags, builds and pushes the image.
+   `sh scripts/release.sh all 1.4.1`. It tags, builds and pushes the image.
 2. Back up (below).
-3. Set `APP_VERSION=1.4.0` in `apps/pmdb/.env`, then `scripts/compose.sh up`
-   here. Compose pulls the image; the footer shows `v1.4.0`.
+3. Set `APP_VERSION=1.4.1` in `apps/pmdb/.env`, then `scripts/compose.sh up`
+   here. Compose pulls the image; the footer shows `v1.4.1`.
 
 The app may migrate the database on start. Going back means setting the older
 number and `scripts/compose.sh up`; after a migration it can also require
@@ -300,10 +300,10 @@ database in memory.
 
 **New version**
 1. Release it in the budget source folder (from a clean `develop`, Git Bash):
-   `sh scripts/release.sh all 3.3.0`. It tags, builds and pushes both images.
+   `sh scripts/release.sh all 3.3.1`. It tags, builds and pushes both images.
 2. Back up (below).
-3. Set `APP_VERSION=3.3.0` in `apps/budget/.env`, then `scripts/compose.sh up`
-   here. The footer shows `v3.3.0`.
+3. Set `APP_VERSION=3.3.1` in `apps/budget/.env`, then `scripts/compose.sh up`
+   here. The footer shows `v3.3.1`.
 
 The backend may migrate the database on start. Going back means setting the older
 number and `scripts/compose.sh up`; after a migration, restore the backup too.
