@@ -4,4 +4,4 @@
 #   sops updatekeys secrets/prod.enc.yaml
 creation_rules:
   - path_regex: secrets[\\/]prod\.enc\.yaml$
-    age: age1REPLACE_WITH_YOUR_PUBLIC_KEY
+    age: age137prrj2kc0yfncwe4apnutdekt7vzx2lemxrh4aycrc3d3xx4c7qkcp3q5
