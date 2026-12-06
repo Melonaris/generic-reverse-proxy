@@ -25,3 +25,13 @@ address free.
 - [ ] Run `docker compose up -d`
 - [ ] Point its name to `INGRESS_IP`: delete `DAILY_DIGEST_IP` from `.env` and `.env.example`, run
       `scripts/hosts-entries.sh` and change the `daily-digest.schwiede.com` line in the hosts file
+
+## Monitor the mini PC
+
+Once the stack runs on the mini PC. A monitor on the mini PC cannot report that the
+mini PC itself is down, so the signal has to go to a service outside it.
+
+- [ ] Send a regular "still alive" signal from the mini PC to a service such as
+      Healthchecks.io, which emails when the signal stops
+- [ ] Keep the ping URL out of Git (it lets anyone send the signal)
+- [ ] Test it: stop the signal and check that the email arrives
