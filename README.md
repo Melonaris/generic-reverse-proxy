@@ -300,10 +300,10 @@ database in memory.
 
 **New version**
 1. Release it in the budget source folder (from a clean `develop`, Git Bash):
-   `sh scripts/release.sh all 3.11.0`. It tags, builds and pushes both images.
+   `sh scripts/release.sh all 3.13.0`. It tags, builds and pushes both images.
 2. Back up (below).
-3. Set `APP_VERSION=3.11.0` in `apps/budget/.env`, then `scripts/compose.sh up`
-   here. The footer shows `v3.11.0`.
+3. Set `APP_VERSION=3.13.0` in `apps/budget/.env`, then `scripts/compose.sh up`
+   here. The footer shows `v3.13.0`.
 
 The backend may migrate the database on start. Going back means setting the older
 number and `scripts/compose.sh up`; after a migration, restore the backup too.
