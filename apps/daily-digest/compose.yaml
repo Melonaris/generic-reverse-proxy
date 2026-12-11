@@ -1,0 +1,73 @@
+# daily-digest: the page server and the daily job runner. Included by the main compose.yaml, so
+# "docker compose up -d" in the project folder starts it together with the proxy.
+# Secrets: secrets/prod.enc.yaml, so start with scripts/compose.sh or .ps1.
+# Settings: apps/daily-digest/.env (APP_VERSION selects both images and is the version the page shows).
+# The images are built and published by the daily-digest source project (scripts/release.sh), pulled from ghcr.io here.
+
+services:
+  daily-digest:                    # the name nginx forwards to (daily-digest.conf.template)
+    image: ghcr.io/melonaris/daily-digest:${APP_VERSION:?set it in apps/daily-digest/.env}  # private: docker login ghcr.io
+    container_name: daily-digest
+    restart: unless-stopped
+    init: true
+    depends_on:
+      proxy:
+        condition: service_healthy
+    environment:
+      DIGEST_NAMES: ${DAILY_DIGEST_HOST:?set DAILY_DIGEST_HOST in .env}   # host names it answers to
+      TZ: ${TZ:?set it in the main .env}
+    volumes:
+      - daily-digest-data:/data
+      # To change jobs without a release, put a copy of config.toml next to this file and
+      # uncomment this line here and on the runner:
+      # - ./config.toml:/app/config.toml:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    networks:
+      proxy:
+        aliases: [daily-digest]
+
+  daily-digest-runner:
+    image: ghcr.io/melonaris/daily-digest-runner:${APP_VERSION:?set it in apps/daily-digest/.env}
+    container_name: daily-digest-runner
+    restart: unless-stopped
+    init: true
+    depends_on:
+      daily-digest:
+        condition: service_healthy
+    environment:
+      APP_VERSION: ${APP_VERSION:?set it in apps/daily-digest/.env}
+      DIGEST_RUN_AT: ${DIGEST_RUN_AT:-06:00}
+      TZ: ${TZ:?set it in the main .env}
+      # Secrets, from secrets/prod.enc.yaml. Never put them in .env. An empty one skips only its job.
+      C4S_EMAIL: ${DAILY_DIGEST_C4S_EMAIL:-}
+      C4S_PASSWORD: ${DAILY_DIGEST_C4S_PASSWORD:-}
+      CALENDAR_ALLTAG: ${DAILY_DIGEST_CALENDAR_ALLTAG:-}
+      CALENDAR_FEIERTAGE: ${DAILY_DIGEST_CALENDAR_FEIERTAGE:-}
+      CALENDAR_PRIVAT: ${DAILY_DIGEST_CALENDAR_PRIVAT:-}
+      CALENDAR_SELFCARE: ${DAILY_DIGEST_CALENDAR_SELFCARE:-}
+    volumes:
+      - daily-digest-data:/data
+      # - ./config.toml:/app/config.toml:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    shm_size: 512mb                # Chromium needs more than Docker's 64 MB
+    networks: [daily-digest]       # outbound internet only; nothing connects to it
+
+networks:
+  daily-digest:
+
+volumes:
+  daily-digest-data:
+    external: true                 # state, history and tokens; compose never creates or removes it
+    name: daily-digest-data

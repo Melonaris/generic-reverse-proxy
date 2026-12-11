@@ -11,6 +11,7 @@ names point to it, and nginx picks the site by host name:
 |---|---|
 | `movies.schwiede.com` | `127.255.255.254` (`INGRESS_IP`) |
 | `budget.schwiede.com` | `127.255.255.254` (`INGRESS_IP`) |
+| `aic.schwiede.com` | `127.255.255.254` (`INGRESS_IP`) |
 | `daily-digest.schwiede.com` | `127.255.255.253` (`DAILY_DIGEST_IP`, not nginx) |
 
 For now `daily-digest` runs directly on Windows and listens on its own address
@@ -385,6 +386,57 @@ of the former stack in the budget source folder is not taken over.
 4. **Check** <https://budget.schwiede.com>: log in with the password of step 2;
    the footer shows the version.
 
+## aic
+
+An Inflated Chance. Source and images come from the separate `an-inflated-chance`
+project: `an-inflated-chance-backend` and `-frontend`, always the same version.
+The data is in the volume `aic-pgdata`, declared `external`: create it once with
+`docker volume create aic-pgdata`. The compose file in the source folder uses the
+same volume and container names, so **don't run it on this machine**.
+
+| File (git-ignored) | Contents |
+|---|---|
+| `apps/aic/.env` | plain aic settings: `APP_VERSION`, `POSTGRES_DB`, `POSTGRES_USER` |
+
+**Login** (from 1.1.0; 1.0.0 has none): one password, no user name. The setting is
+its bcrypt hash; create it with (it asks for the password twice, at least 12
+characters):
+
+```powershell
+docker run --rm -it ghcr.io/melonaris/an-inflated-chance-backend:1.1.0 hash-password
+```
+
+Put the hash into `secrets/prod.enc.yaml` as `AIC_APP_PASSWORD_HASH: '...'`
+(single quotes, no `APP_PASSWORD_HASH=`). The frontend accepts the client's address
+only from `PROXY_SUBNET` (`TRUSTED_PROXY` in `apps/aic/compose.yaml`), so the app's
+login limit counts per visitor.
+
+**First start with existing data** (PowerShell, in this folder). Start only the
+database and import before the backend runs, or it creates the tables first and
+the import fails:
+
+```powershell
+docker volume create aic-pgdata
+.\scripts\compose.ps1 up aic-db
+docker cp "$HOME\aic.dump" aic-db:/tmp/aic.dump
+docker exec aic-db pg_restore -U aic -d inflated_chance --no-owner --exit-on-error /tmp/aic.dump
+.\scripts\compose.ps1 up
+```
+
+**New version:** release it in the source folder (`sh scripts/release.sh all <version>`),
+back up, set `APP_VERSION` in `apps/aic/.env`, then `scripts/compose.sh up`. The
+backend may migrate the database on start.
+
+**Backup** (PowerShell):
+
+```powershell
+docker exec aic-db pg_dump -U aic -d inflated_chance -Fc -f /tmp/aic.dump
+docker cp aic-db:/tmp/aic.dump "$HOME\aic.dump"
+```
+
+**Change the database password:** as for pmdb, with container `aic-db` and
+`AIC_POSTGRES_PASSWORD`.
+
 ## Add a service
 
 Example: a `photos` app.
@@ -497,7 +549,7 @@ Each client IP gets a "bucket" (nginx `limit_req`, leaky bucket):
 |---|---|---|
 | `RATE_LIMIT` | `10r/s` | sustained rate per IP |
 | `RATE_LIMIT_BURST` | `20` | extra requests allowed at once; served without delay (`nodelay`) |
-| `STRICT_RATE_LIMIT` | `1r/s` | login: `/api/auth/login` (pmdb, budget), `/login` and `/api/auth` (daily-digest) |
+| `STRICT_RATE_LIMIT` | `1r/s` | login: `/api/auth/login` (pmdb, budget, aic), `/login` and `/api/auth` (daily-digest) |
 | `STRICT_RATE_LIMIT_BURST` | `3` | so 4 quick login attempts pass, then 429 |
 | `CONN_LIMIT_PER_IP` | `10` | open connections (HTTP/1.1) or in-flight requests (HTTP/2) per IP |
 

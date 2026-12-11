@@ -7,6 +7,8 @@ name: reverse-proxy
 include:
   - apps/pmdb/compose.yaml
   - apps/budget/compose.yaml
+  - apps/aic/compose.yaml
+  - apps/daily-digest/compose.yaml
 
 # Shared settings for the placeholder sites: plain nginx, internal only.
 x-placeholder: &placeholder
@@ -37,8 +39,6 @@ services:
       start_interval: 1s
     ports:
       # One address for all sites. Nothing is opened on 127.0.0.1 or the network.
-      # daily-digest still runs directly on Windows on its own address, which the
-      # proxy must not claim: never set INGRESS_IP to it (see TODO.md).
       - "${INGRESS_IP:?}:${HTTP_PORT:?}:80"
       - "${INGRESS_IP:?}:${HTTPS_PORT:?}:443"
     volumes:
@@ -59,6 +59,7 @@ services:
       # Site names from .env, used in proxy/templates/conf.d/.
       MOVIES_HOST: ${MOVIES_HOST:?}
       BUDGET_HOST: ${BUDGET_HOST:?}
+      AIC_HOST: ${AIC_HOST:?}
       DAILY_DIGEST_HOST: ${DAILY_DIGEST_HOST:?}
       SSL_CERT: ${SSL_CERT:?}
       SSL_KEY: ${SSL_KEY:?}
@@ -104,17 +105,8 @@ services:
     # Uses the default network: it only needs outbound internet access.
 
   # --- Sites --------------------------------------------------------------------
-  # Placeholders for now. To use a real app, replace its block as shown in the
-  # README ("Add a service").
-  daily-digest:
-    <<: *placeholder
-    # Deactivated until the app is migrated to Docker: a service with a profile
-    # only starts when that profile is requested. Delete this line to activate.
-    profiles: [disabled]
-    environment:
-      TZ: ${TZ:?}
-      NGINX_ENVSUBST_FILTER: "^SERVICE_NAME$$"
-      SERVICE_NAME: daily-digest
+  # Real apps live in apps/<name>/ (see "include:" above). A placeholder site is
+  # a block here with "<<: *placeholder", as shown in the README ("Add a service").
 
 networks:
   proxy:

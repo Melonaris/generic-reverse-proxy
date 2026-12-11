@@ -1,0 +1,88 @@
+# aic (An Inflated Chance): web frontend (nginx), backend and database. Included by the main compose.yaml, so
+# "docker compose up -d" in the project folder starts it together with the proxy.
+# Secrets: secrets/prod.enc.yaml, so start with scripts/compose.sh or .ps1.
+# Settings: apps/aic/.env (used by compose and handed to the backend). APP_VERSION there selects both images.
+# The images are built and published by the an-inflated-chance source project (scripts/release.sh), pulled from ghcr.io here.
+
+services:
+  aic-db:
+    image: postgres:17
+    container_name: aic-db         # the backup and restore commands in the README expect this name
+    restart: unless-stopped
+    environment:
+      # Only used when the volume is empty. To change the password of an existing
+      # database, see "aic" in the README.
+      POSTGRES_DB: ${POSTGRES_DB:?set it in apps/aic/.env}
+      POSTGRES_USER: ${POSTGRES_USER:?set it in apps/aic/.env}
+      POSTGRES_PASSWORD: ${AIC_POSTGRES_PASSWORD:?missing, see secrets/prod.example.yaml}
+      TZ: ${TZ:?set it in the main .env}
+    volumes:
+      - aic-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [aic-db]             # private: only the backend reaches the database
+
+  aic-backend:                     # the frontend image's nginx forwards /api to this name
+    image: ghcr.io/melonaris/an-inflated-chance-backend:${APP_VERSION:?set it in apps/aic/.env}  # private: docker login ghcr.io
+    container_name: aic-backend
+    restart: unless-stopped
+    depends_on:
+      aic-db:
+        condition: service_healthy
+    env_file: [.env]               # every plain aic setting reaches the backend (database name and user)
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://aic-db:5432/${POSTGRES_DB}
+      # Secrets, from secrets/prod.enc.yaml. Never put them in .env.
+      POSTGRES_PASSWORD: ${AIC_POSTGRES_PASSWORD:?missing, see secrets/prod.example.yaml}
+      APP_PASSWORD_HASH: ${AIC_APP_PASSWORD_HASH:?missing, see secrets/prod.example.yaml}
+      TZ: ${TZ:?set it in the main .env}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    networks: [aic-db, aic]
+
+  aic-frontend:
+    image: ghcr.io/melonaris/an-inflated-chance-frontend:${APP_VERSION:?set it in apps/aic/.env}
+    container_name: aic-frontend
+    restart: unless-stopped
+    depends_on:
+      aic-backend:
+        condition: service_healthy
+        restart: true              # nginx looks the backend up once, at start
+      proxy:
+        condition: service_healthy
+    environment:
+      # only the proxy's network may name the client's address (the backend's login rate limit counts per address)
+      TRUSTED_PROXY: ${PROXY_SUBNET:?set PROXY_SUBNET in .env}
+      TZ: ${TZ:?set it in the main .env}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      aic:
+      proxy:
+        aliases: [aic]             # the name nginx forwards to (aic.conf.template)
+
+networks:
+  aic:
+  aic-db:
+
+volumes:
+  aic-pgdata:
+    external: true                 # production's data; compose never creates or removes it
+    name: aic-pgdata

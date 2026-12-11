@@ -1,0 +1,28 @@
+# aic (An Inflated Chance, apps/aic/)
+#   public:  ${AIC_HOST}
+#   backend: network name "aic", port 8080 (Docker network only; the same for every app)
+#   The host name is set in .env.
+server {
+    listen 80;
+    listen 443 ssl;
+    http2  on;
+    server_name ${AIC_HOST};
+
+    include /etc/nginx/snippets/https-redirect.conf;
+    include /etc/nginx/snippets/ssl.conf;
+    include /etc/nginx/snippets/limits.conf;
+
+    set $backend aic:8080;
+
+    location / {
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://$backend;
+    }
+
+    # Brute-force protection: much lower rate for the login.
+    location = /api/auth/login {
+        include /etc/nginx/snippets/strict-limits.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://$backend;
+    }
+}
